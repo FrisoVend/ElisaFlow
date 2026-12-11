@@ -479,11 +479,7 @@ class ReportSettings:
     cv_warning_percent: float = 20
     recovery_warning_percent: float = 20
 
-    show_result_cv: bool = True
-
     def __post_init__(self) -> None:
-        if not isinstance(self.show_result_cv, bool):
-            raise ValueError("CV van resultaten tonen moet waar of onwaar zijn.")
         for name in ("result_decimals", "extinction_decimals", "calibration_decimals", "percentage_decimals"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= self.MAX_DECIMALS:

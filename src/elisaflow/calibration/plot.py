@@ -131,8 +131,8 @@ def _display_range(samples: tuple[Sample, ...], nominal: np.ndarray, parameters:
             raise ValueError("Het concentratiebereik van de grafiek moet eindig, niet-negatief en oplopend zijn.")
     else:
         values = nominal if nominal.size else np.array([
-            well.result / sample.dilution if sample.sample_type == SampleType.UNKNOWN else well.result
-            for sample in samples for well in sample.result_measurements if np.isfinite(well.result) and well.result > 0
+            sample.result.value / sample.dilution if sample.sample_type == SampleType.UNKNOWN else sample.result.value
+            for sample in samples if np.isfinite(sample.result.value) and sample.result.value > 0
         ])
         if values.size:
             lower, upper = float(values.min()), float(values.max())

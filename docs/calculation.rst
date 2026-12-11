@@ -2,9 +2,16 @@ Berekeningen
 ============
 
 De instelling **Resultaatmethode** bepaalt of een formule of een standaardcurve
-het resultaat berekent. Iedere behouden well wordt afzonderlijk berekend,
-daarna wordt het gemiddelde per sample berekend. De
+het resultaat berekent. Voor patiënten wordt eerst de gemiddelde extinctie van
+de behouden wells bepaald op de gekozen invoerschaal. De formule of
+kalibratiecurve berekent daaruit één patiëntresultaat. Bij kalibratie is dit het
+gemiddelde van de curve-invoer na eventuele voorbewerking per well.
+Controles en standaarden worden per well berekend. De
 :doc:`verwerkingsvolgorde <architecture>` ligt vast.
+
+De extinctie-CV beschrijft de spreiding tussen de behouden wells. Een hoge CV
+blijft zichtbaar als waarschuwing en verandert het berekende patiëntresultaat
+niet. Er wordt geen patiëntresultaat-CV berekend of gerapporteerd.
 
 .. _correcties:
 

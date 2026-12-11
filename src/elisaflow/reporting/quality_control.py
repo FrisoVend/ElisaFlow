@@ -91,7 +91,7 @@ def _validation_cells(
                     unit = _result_settings(context, result).unit or ""
                     result_status = result.result_status.value if result.result_status is not None else None
                     value_text = format_result(result.value, result_status, result.result_limit, decimals)
-                if is_finite_number(result.value) and (result.metric == ValidationMetric.EXTINCTION or context.report.show_result_cv):
+                if is_finite_number(result.value) and result.metric == ValidationMetric.EXTINCTION:
                     value_cv = result.cv_percent
                 show_cv |= is_finite_number(value_cv)
                 label, color = status_labels[result.status]

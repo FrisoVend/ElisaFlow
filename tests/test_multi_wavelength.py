@@ -129,7 +129,7 @@ class MultiWavelengthAnalysisTests(unittest.TestCase):
                     patients = sample_table(result.samples).set_index("sample_id")
                     self.assertEqual(patients.loc["p1", "selected_wavelength_nm"], 405)
                     self.assertEqual(patients.loc["p2", "selected_wavelength_nm"], 450)
-                    np.testing.assert_allclose(patients.loc[["p1", "p2"], "result_mean"], [20, 2], rtol=1e-6)
+                    np.testing.assert_allclose(patients.loc[["p1", "p2"], "result"], [20, 2], rtol=1e-6)
                     for wavelength, top, baseline, blank in ((405, 1.4, 0.025, 0.005), (450, 4.5, 0.08, 0.01)):
                         measurement = result.measurement_results[wavelength]
                         wells = well_table(measurement.samples)
@@ -157,8 +157,8 @@ class MultiWavelengthAnalysisTests(unittest.TestCase):
                 patients = sample_table(result.samples).set_index("sample_id")
                 self.assertEqual(patients.loc["p1", "selected_wavelength_nm"], 405)
                 self.assertEqual(patients.loc["p2", "selected_wavelength_nm"], 450)
-                self.assertAlmostEqual(patients.loc["p1", "result_mean"], 20, places=5)
-                self.assertAlmostEqual(patients.loc["p2", "result_mean"], 2, places=5)
+                self.assertAlmostEqual(patients.loc["p1", "result"], 20, places=5)
+                self.assertAlmostEqual(patients.loc["p2", "result"], 2, places=5)
                 fixed = result.measurement_results[405].calculation_details
                 self.assertFalse(fixed.curve.was_fitted)
                 self.assertIsNone(fixed.curve.diagnostics)
@@ -180,7 +180,7 @@ class MultiWavelengthAnalysisTests(unittest.TestCase):
         patients = sample_table(result.samples).set_index("sample_id")
         for identity, wavelength, expected in (("p1", 405, 20), ("p2", 450, 2)):
             self.assertEqual(patients.loc[identity, "selected_wavelength_nm"], wavelength)
-            self.assertAlmostEqual(patients.loc[identity, "result_mean"], expected, places=5)
+            self.assertAlmostEqual(patients.loc[identity, "result"], expected, places=5)
         self.assertTrue(all(not measurement.calculation_details.curve.was_fitted for measurement in result.measurement_results.values()))
 
     def test_fixed_polynomial_uses_the_shared_range_when_selected_instead_of_a_fitted_curve(self):
@@ -192,7 +192,7 @@ class MultiWavelengthAnalysisTests(unittest.TestCase):
         result = self.analyze(saturate(data, 450, "p1"), AssaySettings.from_dict("test.skax", config))
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
         self.assertEqual(patient["selected_wavelength_nm"], 405)
-        self.assertAlmostEqual(patient["result_mean"], 20, places=5)
+        self.assertAlmostEqual(patient["result"], 20, places=5)
         details = result.measurement_results[405].calculation_details
         self.assertIsInstance(details.curve.parameters, QuadraticParameters)
         self.assertFalse(details.curve.was_fitted)
@@ -214,7 +214,7 @@ class MultiWavelengthAnalysisTests(unittest.TestCase):
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
         self.assertEqual(patient["selected_wavelength_nm"], 405)
         self.assertEqual(patient["count"], 2)
-        self.assertAlmostEqual(patient["result_mean"], 200, places=4)
+        self.assertAlmostEqual(patient["result"], 200, places=4)
         fallback = well_table(result.measurement_results[405].samples)
         excluded = fallback.loc[fallback["well"].eq("H12")].iloc[0]
         self.assertFalse(excluded["included_in_analysis"])
@@ -240,7 +240,7 @@ class MultiWavelengthAnalysisTests(unittest.TestCase):
                 np.testing.assert_allclose(details.curve.diagnostics.weights, 1 / standards["source_extinction"] ** power)
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
         self.assertEqual(patient["selected_wavelength_nm"], 405)
-        self.assertAlmostEqual(patient["result_mean"], 20, places=5)
+        self.assertAlmostEqual(patient["result"], 20, places=5)
         self.assertEqual(result.measurement_results[450].calculation_details.curve.concentration_range, (1, 100))
         self.assertEqual(result.measurement_results[405].calculation_details.curve.concentration_range, (1, 300))
         self.assertIsNone(result.calculation_details.curve)
@@ -260,9 +260,9 @@ class MultiWavelengthAnalysisTests(unittest.TestCase):
         samples = sample_table(result.samples).set_index("sample_id")
         self.assertEqual(samples.loc["p1", "selected_wavelength_nm"], 405)
         self.assertEqual(samples.loc["p1", "count"], 2)
-        self.assertAlmostEqual(samples.loc["p1", "result_mean"], 20, places=5)
+        self.assertAlmostEqual(samples.loc["p1", "result"], 20, places=5)
         self.assertEqual(samples.loc["p2", "selected_wavelength_nm"], 450)
-        self.assertAlmostEqual(samples.loc["p2", "result_mean"], 2, places=5)
+        self.assertAlmostEqual(samples.loc["p2", "result"], 2, places=5)
         self.assertEqual(result.validation_status, ValidationStatus.PASSED)
         selected = well_table(result.samples)[well_table(result.samples)["sample_id"].eq("p1")]
         self.assertEqual(selected["selected_wavelength_nm"].tolist(), [405, 405])
@@ -275,7 +275,7 @@ class MultiWavelengthAnalysisTests(unittest.TestCase):
         result = self.analyze(data)
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
         self.assertEqual(patient["selected_wavelength_nm"], 450)
-        self.assertAlmostEqual(patient["result_mean"], 20, places=5)
+        self.assertAlmostEqual(patient["result"], 20, places=5)
 
     def test_saturation_in_both_channels_does_not_report_a_surviving_duplicate(self):
         data = dual_data()
@@ -286,7 +286,7 @@ class MultiWavelengthAnalysisTests(unittest.TestCase):
         data = replace(data, samples=samples_from_records(_readings.to_dict("records")))
         result = self.analyze(data)
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
-        self.assertTrue(np.isnan(patient["result_mean"]))
+        self.assertTrue(np.isnan(patient["result"]))
         self.assertEqual(patient["result_status"], ResultStatus.UNAVAILABLE.value)
 
     def test_missing_fallback_duplicate_keeps_result_unavailable(self):
@@ -297,7 +297,7 @@ class MultiWavelengthAnalysisTests(unittest.TestCase):
         _readings.loc[index, "source_extinction"] = np.nan
         data = replace(data, samples=samples_from_records(_readings.to_dict("records")))
         patient = sample_table(self.analyze(data).samples).set_index("sample_id").loc["p1"]
-        self.assertTrue(np.isnan(patient["result_mean"]))
+        self.assertTrue(np.isnan(patient["result"]))
 
     def test_disabled_saturated_measurement_does_not_trigger_switching(self):
         data = dual_data()
@@ -317,7 +317,7 @@ class MultiWavelengthAnalysisTests(unittest.TestCase):
         data = replace(data, samples=samples_from_records(_readings.to_dict("records")))
         patient = sample_table(self.analyze(data).samples).set_index("sample_id").loc["p1"]
         self.assertEqual(patient["selected_wavelength_nm"], 405)
-        self.assertAlmostEqual(patient["result_mean"], 200, places=4)
+        self.assertAlmostEqual(patient["result"], 200, places=4)
 
     def test_same_sample_at_different_dilutions_selects_independently(self):
         data = dual_data()
@@ -331,7 +331,7 @@ class MultiWavelengthAnalysisTests(unittest.TestCase):
         patient = samples[samples["sample_id"].eq("p1")].set_index("sample_dilution")
         self.assertEqual(patient.loc[1, "selected_wavelength_nm"], 405)
         self.assertEqual(patient.loc[10, "selected_wavelength_nm"], 450)
-        self.assertAlmostEqual(patient.loc[10, "result_mean"], 200, places=4)
+        self.assertAlmostEqual(patient.loc[10, "result"], 200, places=4)
 
     def test_preferred_wavelength_can_be_405(self):
         config = dual_settings().to_dict()
@@ -364,7 +364,7 @@ class MultiWavelengthAnalysisTests(unittest.TestCase):
         self.assertIn('ten minste 4 verschillende', result.measurement_results[450].calculation_details.calibration_error)
         patients = sample_table(result.samples).loc[sample_table(result.samples)["sample_type"].eq("Unknown")]
         self.assertTrue(patients["selected_wavelength_nm"].eq(405).all())
-        self.assertTrue(np.isfinite(patients["result_mean"]).all())
+        self.assertTrue(np.isfinite(patients["result"]).all())
 
     def test_unflagged_out_of_range_preferred_signal_switches(self):
         data = dual_data()
@@ -384,7 +384,7 @@ class MultiWavelengthAnalysisTests(unittest.TestCase):
         self.assertTrue(result.measurement_results[450].usable_for_results)
         self.assertEqual(patient["selected_wavelength_nm"], 405)
         self.assertEqual(patient["selection_reason"], "preferred_out_of_range")
-        self.assertAlmostEqual(patient["result_mean"], 150, places=4)
+        self.assertAlmostEqual(patient["result"], 150, places=4)
 
     def test_scoped_qc_checks_each_wavelength_and_shared_control_checks_selected_result(self):
         data = dual_data()

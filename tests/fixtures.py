@@ -8,7 +8,7 @@ from xml.etree import ElementTree as ET
 
 from elisaflow.calibration.logistic import FourPLParameters
 from elisaflow.configuration.assay_settings import AssaySettings
-from elisaflow.models import AssayMetaData, ResultStatus, Sample, SampleType, WellMeasurement
+from elisaflow.models import AssayMetaData, CalculatedResult, ResultStatus, Sample, SampleType, WellMeasurement
 
 
 def _measurement_fields(values: dict, order: int) -> dict:
@@ -71,6 +71,17 @@ def _optional_number(value) -> float | None:
     return None if value is None or isnan(float(value)) else float(value)
 
 
+def _result_from_record(record) -> CalculatedResult:
+    try:
+        value = float(record.get("result", float("nan")))
+    except (TypeError, ValueError):
+        value = float("nan")
+    if not isfinite(value):
+        value = float("nan")
+    status = ResultStatus(record.get("result_status", "in_range" if isfinite(value) else "unavailable"))
+    return CalculatedResult(value, status, _optional_number(record.get("result_limit")))
+
+
 def processed_samples(records) -> tuple[Sample, ...]:
     """Build processed samples with explicit retained and excluded well values."""
     groups, readings = {}, defaultdict(list)
@@ -88,10 +99,15 @@ def processed_samples(records) -> tuple[Sample, ...]:
         values["source_extinction"] = row.get("source_extinction", row.get("extinction", float("nan")))
         values["included"] = row.get("included_in_analysis", True)
         values["order"] = index
-        values["result_status"] = ResultStatus(row.get("result_status", "in_range" if isfinite(row.get("result", float("nan"))) else "unavailable"))
+        values["result"] = _result_from_record(row)
         readings[sample.key].append(WellMeasurement(**_measurement_fields(values, index)))
         groups[sample.key] = sample
-    return tuple(replace(sample, measurements=tuple(readings[key])) for key, sample in groups.items())
+    samples = []
+    for key, sample in groups.items():
+        wells = tuple(readings[key])
+        result = CalculatedResult.combine(well.result for well in wells if well.included)
+        samples.append(replace(sample, measurements=wells, result=result))
+    return tuple(samples)
 
 
 def samples_with_statistics(records, *, source_samples=()) -> tuple[Sample, ...]:
@@ -107,7 +123,7 @@ def samples_with_statistics(records, *, source_samples=()) -> tuple[Sample, ...]
             except (TypeError, ValueError):
                 return float("nan")
 
-        metrics = ("extinction", "result", "curve_extinction", "back_calculated_concentration")
+        metrics = ("extinction", "curve_extinction", "back_calculated_concentration")
         count = int(number("count", 2)) or 1
         if not any(f"{metric}_sd" in row or f"{metric}_cv_percent" in row for metric in metrics):
             count = 1
@@ -126,7 +142,6 @@ def samples_with_statistics(records, *, source_samples=()) -> tuple[Sample, ...]
         coordinates = str(row.get("used_wells", "")).split(", ")
         wavelength = number("selected_wavelength_nm", 450)
         for replicate in range(count):
-            status = row.get("result_status", "in_range" if isfinite(values["result"][replicate]) else "unavailable")
             identity = _measurement_fields({}, order)
             if replicate < len(coordinates) and coordinates[replicate]:
                 identity["well"] = coordinates[replicate]
@@ -137,9 +152,6 @@ def samples_with_statistics(records, *, source_samples=()) -> tuple[Sample, ...]
                     **identity,
                     order=order,
                     extinction=values["extinction"][replicate],
-                    result=values["result"][replicate],
-                    result_status=ResultStatus(status),
-                    result_limit=number("result_limit"),
                     curve_extinction=values["curve_extinction"][replicate] if "curve_extinction_mean" in row else None,
                     back_calculated_concentration=values["back_calculated_concentration"][replicate]
                     if "back_calculated_concentration_mean" in row
@@ -163,6 +175,7 @@ def samples_with_statistics(records, *, source_samples=()) -> tuple[Sample, ...]
                 selected_wavelength_nm=selected_wavelength,
                 selection_reason=row.get("selection_reason", ""),
                 calculation_input_scale=scales.get((sample_id, sample_type, selected_wavelength)),
+                result=_result_from_record(row),
             )
         )
     return tuple(samples)

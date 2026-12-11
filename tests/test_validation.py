@@ -10,10 +10,10 @@ from elisaflow.quality_control.validation import AssayValidator
 
 
 class ValidationTests(unittest.TestCase):
-    def test_qc_cvs_use_each_metric_and_exclude_rejected_replicates(self) -> None:
+    def test_qc_cv_only_describes_extinction_and_excludes_rejected_replicates(self) -> None:
         samples = pd.DataFrame({
             "sample_id": ["a", "b"], "sample_name": ["QC", "QC"], "sample_type": ["Control", "Control"],
-            "extinction_mean": [1.5, 4.0], "result_mean": [2.5, 17.0],
+            "extinction_mean": [1.5, 4.0], "result": [2.5, 17.0],
         })
         wells = pd.DataFrame({
             "sample_id": ["a", "a", "a", "b", "b"], "sample_name": ["QC"] * 5, "sample_type": ["Control"] * 5,
@@ -23,8 +23,12 @@ class ValidationTests(unittest.TestCase):
         checks = AssayValidator(scope).validate(processed_samples(wells.to_dict("records")))
         for check, values in zip(checks, ([1, 2, 3, 5], [1, 4, 9, 25]), strict=True):
             expected = pd.Series(values, dtype=float)
-            self.assertAlmostEqual(check.cv_percent, 100 * expected.std() / expected.mean())
-            self.assertEqual(check.value, samples[f"{check.metric.value}_mean"].mean())
+            if check.metric == ValidationMetric.EXTINCTION:
+                self.assertAlmostEqual(check.cv_percent, 100 * expected.std() / expected.mean())
+            else:
+                self.assertIsNone(check.cv_percent)
+            column = "extinction_mean" if check.metric == ValidationMetric.EXTINCTION else "result"
+            self.assertEqual(check.value, samples[column].mean())
 
     @staticmethod
     def settings(**samples: object) -> ValidationScope:
@@ -44,7 +48,7 @@ class ValidationTests(unittest.TestCase):
         ):
             with self.subTest(limits=limits, value=value):
                 settings = self.settings(controls={"Positive": {"result": limits}})
-                samples = pd.DataFrame({"sample_name": ["Positive"], "sample_type": ["Control"], "result_mean": [value]})
+                samples = pd.DataFrame({"sample_name": ["Positive"], "sample_type": ["Control"], "result": [value]})
                 (result,) = AssayValidator(settings).validate(samples_with_statistics(samples.to_dict("records")))
                 self.assertEqual(result.status, expected)
                 self.assertEqual(result.value, value)
@@ -66,7 +70,7 @@ class ValidationTests(unittest.TestCase):
                     {
                         "sample_name": ["Positive"] * 2,
                         "sample_type": "Control",
-                        "result_mean": np.nan,
+                        "result": np.nan,
                         "result_status": statuses,
                         "result_limit": bounds,
                     }
@@ -125,9 +129,8 @@ class ValidationTests(unittest.TestCase):
                 "sample_name": ["Positive"] * 3,
                 "sample_type": ["Control", "Control", "Unknown"],
                 "extinction_mean": [0, 2, 100],
-                "result_mean": [0, 2, 100],
+                "result": [0, 2, 100],
                 "extinction": [100] * 3,
-                "result": [100] * 3,
             }
         )
         original = samples.copy(deep=True)
@@ -183,7 +186,7 @@ class ValidationTests(unittest.TestCase):
         settings = self.settings(
             controls={"Positive": {"result": {"min": 1}}}, blank={"extinction": {"response_scale": "raw", "max": 0.25}}, standards={"250": {"extinction": {"response_scale": "blank_corrected", "min": 2}}}
         )
-        samples = pd.DataFrame({"sample_name": ["Positive"], "sample_type": ["Unknown"], "extinction_mean": [1], "result_mean": [1]})
+        samples = pd.DataFrame({"sample_name": ["Positive"], "sample_type": ["Unknown"], "extinction_mean": [1], "result": [1]})
         results = AssayValidator(settings).validate(samples_with_statistics(samples.to_dict("records")))
         self.assertEqual(len(results), 3)
         for result in results:
@@ -203,7 +206,7 @@ class ValidationTests(unittest.TestCase):
         settings = self.settings(controls={"Positive": {"result": {"min": 1}}})
         for missing in (np.nan, np.inf, -np.inf, None, pd.NA, "invalid"):
             with self.subTest(missing=missing):
-                samples = pd.DataFrame({"sample_name": ["Positive"] * 2, "sample_type": ["Control"] * 2, "result_mean": [2, missing]})
+                samples = pd.DataFrame({"sample_name": ["Positive"] * 2, "sample_type": ["Control"] * 2, "result": [2, missing]})
                 (result,) = AssayValidator(settings).validate(samples_with_statistics(samples.to_dict("records")))
                 self.assertEqual(result.status, ValidationStatus.NOT_EVALUATED)
                 self.assertIsNone(result.value)
@@ -217,7 +220,7 @@ class ValidationTests(unittest.TestCase):
 
     def test_empty_limits_are_not_a_pass(self) -> None:
         settings = self.settings(controls={"Positive": {"result": {}}})
-        samples = pd.DataFrame({"sample_name": ["Positive"], "sample_type": ["Control"], "result_mean": [2]})
+        samples = pd.DataFrame({"sample_name": ["Positive"], "sample_type": ["Control"], "result": [2]})
         (result,) = AssayValidator(settings).validate(samples_with_statistics(samples.to_dict("records")))
         self.assertEqual(result.status, ValidationStatus.NOT_EVALUATED)
         self.assertIn('Geen validatiegrenzen', result.message)

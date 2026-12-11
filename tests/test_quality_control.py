@@ -66,21 +66,21 @@ class QualityControlSummaryTests(unittest.TestCase):
         summary = summarize_quality_control((), criterion, blank_value=0)
         self.assertEqual(summary.mean, 0)
         self.assertIsNone(summary.cv_percent)
-        self.assertIsNone(summary.result_qualification)
+        self.assertIsNone(summary.outcome)
 
     def test_result_criterion_cannot_use_stored_blank_as_its_mean(self):
         criterion = ValidationCriterion(SampleType.CONTROL, "QC", ValidationMetric.RESULT, ValidationLimits())
-        samples = samples_with_statistics([{"sample_name": "QC", "sample_type": "Control", "result_mean": 12}])
+        samples = samples_with_statistics([{"sample_name": "QC", "sample_type": "Control", "result": 12}])
         summary = summarize_quality_control(samples, criterion, blank_value=99)
         self.assertEqual(summary.mean, 12)
-        self.assertEqual(summary.result_qualification.status, ResultStatus.IN_RANGE)
+        self.assertEqual(summary.outcome.status, ResultStatus.IN_RANGE)
 
     def test_standard_criterion_selects_concentration_and_ignores_other_sample_types(self):
         criterion = ValidationCriterion(SampleType.STANDARD, "Standaard 2", ValidationMetric.RESULT, ValidationLimits(), 2)
         samples = samples_with_statistics([
-            {"sample_type": "Standard", "sample_concentration": 2, "result_mean": 3},
-            {"sample_type": "Standard", "sample_concentration": 5, "result_mean": 99},
-            {"sample_type": "Control", "sample_concentration": 2, "result_mean": 99},
+            {"sample_type": "Standard", "sample_concentration": 2, "result": 3},
+            {"sample_type": "Standard", "sample_concentration": 5, "result": 99},
+            {"sample_type": "Control", "sample_concentration": 2, "result": 99},
         ])
         self.assertEqual(summarize_quality_control(samples, criterion).mean, 3)
 

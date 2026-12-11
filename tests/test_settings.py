@@ -61,7 +61,6 @@ class SettingsTests(unittest.TestCase):
                 "percentage_decimals": 1,
                 "cv_warning_percent": 20,
                 "recovery_warning_percent": 20,
-                "show_result_cv": True,
             },
         )
         overrides = {"calibration_decimals": 3, "cv_warning_percent": 12.5, "recovery_warning_percent": 150}
@@ -74,6 +73,10 @@ class SettingsTests(unittest.TestCase):
             updated.report.result_decimals = 3
         with self.assertRaisesRegex(ValueError, 'instellingenobject voor report'):
             replace(settings, report={})
+
+    def test_removed_result_cv_setting_is_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, 'Onbekende velden.*show_result_cv'):
+            ReportSettings.from_dict({"show_result_cv": True})
 
     def test_report_rejects_invalid_precision_and_thresholds_at_both_boundaries(self) -> None:
         for name in ("result_decimals", "extinction_decimals", "calibration_decimals", "percentage_decimals"):

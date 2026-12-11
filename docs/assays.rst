@@ -156,7 +156,7 @@ kalibratieconcentraties en percentages in, van 0 tot en met 6 decimalen.
 Onder **PDF-waarschuwingen** bepaal je **CV waarschuwing (%)**, en bij een
 standaardcurve de maximale **Terugvinding afwijking (%)**. Beide zijn standaard 20%
 en bedoeld als waarschuwing, niet als QC-criteria. Waarden die hier buiten vallen worden rood gekleurd.
-Met **CV van resultaten tonen** kan gekozen worden of resultaat-CV's getoond worden.
+De PDF toont CV's bij extincties; resultaatkolommen hebben geen CV.
 
 .. image:: images/assay_rapport.png
    :alt: Rapport met decimalen, CV-waarschuwing en toegestane terugvindingsafwijking

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, StrEnum
 from math import isfinite, isnan
 from types import MappingProxyType
@@ -108,41 +108,51 @@ class Statistics:
 
 
 @dataclass(frozen=True)
-class ResultQualification:
-    """Consistent numeric, bounded or unavailable meaning shared by result callers."""
+class CalculatedResult:
+    """A numeric value, a reporting bound, or an unavailable outcome."""
 
+    value: float = float("nan")
     status: ResultStatus = ResultStatus.UNAVAILABLE
     limit: float | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.status, ResultStatus):
-            raise ValueError("Een resultaatkwalificatie vereist een ResultStatus.")
-        if self.status in (ResultStatus.BELOW_RANGE, ResultStatus.ABOVE_RANGE):
-            if self.limit is None or not isfinite(self.limit):
-                raise ValueError("Een resultaatgrens moet eindig zijn.")
-        elif self.limit is not None:
-            raise ValueError("Alleen een resultaat buiten bereik heeft een resultaatgrens.")
+            raise ValueError("Een berekend resultaat vereist een ResultStatus.")
+        if self.status == ResultStatus.IN_RANGE:
+            if not isfinite(self.value) or self.limit is not None:
+                raise ValueError("Een numeriek resultaat vereist een eindige waarde zonder resultaatgrens.")
+        else:
+            if not isnan(self.value):
+                raise ValueError("Een grens of onbeschikbare uitslag heeft geen numerieke waarde.")
+            if self.status in (ResultStatus.BELOW_RANGE, ResultStatus.ABOVE_RANGE):
+                if self.limit is None or not isfinite(self.limit):
+                    raise ValueError("Een resultaatgrens moet eindig zijn.")
+            elif self.limit is not None:
+                raise ValueError("Alleen een resultaat buiten bereik heeft een resultaatgrens.")
 
     @classmethod
-    def from_measurements(cls, measurements: Iterable[WellMeasurement]) -> ResultQualification:
-        qualifications = []
-        for well in measurements:
-            if well.result_status == ResultStatus.IN_RANGE and isfinite(well.result) and isnan(well.result_limit):
-                qualifications.append(cls(ResultStatus.IN_RANGE))
-            elif (
-                well.result_status in (ResultStatus.BELOW_RANGE, ResultStatus.ABOVE_RANGE)
-                and isnan(well.result) and isfinite(well.result_limit)
-            ):
-                qualifications.append(cls(well.result_status, well.result_limit))
-            else:
-                return cls()
-        return cls.combine(qualifications)
+    def numeric(cls, value: float) -> CalculatedResult:
+        return cls(float(value), ResultStatus.IN_RANGE) if isfinite(value) else cls()
 
     @classmethod
-    def combine(cls, qualifications: Iterable[ResultQualification]) -> ResultQualification:
-        """A group agrees only when every result has the same qualification and bound."""
-        qualifications = set(qualifications)
-        return next(iter(qualifications)) if len(qualifications) == 1 else cls()
+    def combine(cls, results: Iterable[CalculatedResult]) -> CalculatedResult:
+        """Average numeric outcomes; bounds must all have the same direction and limit."""
+        results = tuple(results)
+        if not results or len({(result.status, result.limit) for result in results}) != 1:
+            return cls()
+        if results[0].status != ResultStatus.IN_RANGE:
+            return results[0]
+        with np.errstate(over="ignore", invalid="ignore"):
+            return cls.numeric(float(np.mean([result.value for result in results])))
+
+    def diluted(self, factor: float) -> CalculatedResult:
+        value = self.value * factor
+        limit = self.limit * factor if self.limit is not None else None
+        if isfinite(self.value) and not isfinite(value):
+            raise ValueError("Voor verdunning gecorrigeerde concentraties moeten eindig zijn.")
+        if limit is not None and not isfinite(limit):
+            raise ValueError("Voor verdunning gecorrigeerde concentratiegrenzen moeten eindig zijn.")
+        return CalculatedResult(value, self.status, limit)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -171,9 +181,8 @@ class WellMeasurement:
     extinction: float = float("nan")
     replicate_mean: float = float("nan")
     replicate_deviation_percent: float = float("nan")
-    result: float = float("nan")
-    result_status: ResultStatus = ResultStatus.UNAVAILABLE
-    result_limit: float = float("nan")
+    # Optional diagnostics for QC wells and unresolved saturation.
+    result: CalculatedResult | None = None
     # Calibration input after optional preprocessing for fixed curves.
     curve_extinction: float | None = None
     back_calculated_concentration: float | None = None
@@ -188,8 +197,8 @@ class WellMeasurement:
             isinstance(self.wavelength_nm, bool) or not isinstance(self.wavelength_nm, (int, np.integer)) or self.wavelength_nm <= 0
         ):
             raise ValueError("Metingen vereisen positieve gehele getallen voor wavelength_nm.")
-        if not isinstance(self.result_status, ResultStatus):
-            raise ValueError("Een meetresultaat vereist een ResultStatus.")
+        if self.result is not None and not isinstance(self.result, CalculatedResult):
+            raise ValueError("Een wellresultaat vereist een CalculatedResult.")
 
     @property
     def key(self) -> tuple[int, str]:
@@ -217,6 +226,7 @@ class Sample:
     selected_wavelength_nm: int | None = None
     selection_reason: str = ""
     calculation_input_scale: ExtinctionScale | None = None
+    result: CalculatedResult = field(default_factory=CalculatedResult)
 
     def __post_init__(self) -> None:
         if not isinstance(self.sample_type, SampleType):
@@ -226,6 +236,8 @@ class Sample:
             raise ValueError("Monstermetingen moeten WellMeasurement-objecten zijn.")
         if self.calculation_input_scale is not None and not isinstance(self.calculation_input_scale, ExtinctionScale):
             raise ValueError("De gebruikte rekeninvoer vereist een ExtinctionScale.")
+        if not isinstance(self.result, CalculatedResult):
+            raise ValueError("Een monsterresultaat vereist een CalculatedResult.")
         object.__setattr__(self, "measurements", readings)
 
     @property
@@ -237,20 +249,6 @@ class Sample:
         return tuple(well for well in self.measurements if well.included)
 
     @property
-    def result_measurements(self) -> tuple[WellMeasurement, ...]:
-        """Keep curve saturation bounds and conflicts with surviving replicates.
-
-        A stored curve input (including NaN) identifies a completed calibration;
-        formula assays continue to use only their retained readings.
-        """
-        return tuple(
-            well for well in self.measurements if well.included or (
-                self.sample_type == SampleType.UNKNOWN and well.saturation_unresolved and not well.disabled
-                and well.curve_extinction is not None
-            )
-        )
-
-    @property
     def reportable(self) -> bool:
         return (
             bool(self.retained)
@@ -259,26 +257,8 @@ class Sample:
         )
 
     @property
-    def result(self) -> Statistics:
-        if self.result_qualification.status != ResultStatus.IN_RANGE:
-            return Statistics()
-        return Statistics.calculate(well.result for well in self.result_measurements)
-
-    @property
     def used_wells(self) -> tuple[str, ...]:
         return tuple(well.well for well in self.retained if well.well)
-
-    @property
-    def result_status(self) -> ResultStatus:
-        return self.result_qualification.status
-
-    @property
-    def result_limit(self) -> float | None:
-        return self.result_qualification.limit
-
-    @property
-    def result_qualification(self) -> ResultQualification:
-        return ResultQualification.from_measurements(self.result_measurements)
 
     @property
     def curve_extinction(self) -> Statistics:

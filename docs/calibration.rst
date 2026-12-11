@@ -147,7 +147,13 @@ Bereik en verdunning
 Een gefitte curve rapporteert binnen het interval van de behouden
 standaarden, beperkt tot het ingestelde **Concentratiebereik**. Buiten dit interval wordt niet geëxtrapoleerd. Dit geldt bij één
 en bij twee analysegolflengten. Een ingesteld bereik kan dit rapportagebereik
-verkleinen, maar niet vergroten. 
+verkleinen, maar niet vergroten.
+
+Voor patiënten wordt de gemiddelde curve-invoer van de behouden wells
+éénmaal geïnverteerd. Dit gemiddelde bepaalt of de uitslag numeriek is,
+**<ondergrens** of **>bovengrens**. Afzonderlijke wells mogen aan verschillende
+kanten van een rapportagegrens liggen. Ontbrekende invoer blijft onbeschikbaar;
+een verzadigde meting wordt niet stilzwijgend uit dit gemiddelde weggelaten.
 
 Een verzadigde patiëntmeting zonder bruikbare omrekening kan eveneens een
 grens opleveren. Verzadiging ligt boven de betrouwbare ruwe meetsignalen op
@@ -174,7 +180,7 @@ Voor patiënten wordt na inversie en bereikcontrole met de SKAX-verdunningsfacto
 
 .. math::
 
-   c_{\mathrm{rapport},i}=d\,c_i.
+   c_{\mathrm{rapport}}=d\,f^{-1}(\overline{E}_{\mathrm{curve}}).
 
 Bij een verdunning 1:10 is :math:`d=10`; zonder ingevulde factor geldt 1 en verschillende patiëntverdunningen blijven apart.
 
@@ -189,8 +195,9 @@ golflengtetabblad onder **Berekening**.
 Elke golflengte kan een eigen vaste of gefitte curve gebruiken.
 
 Onder de **Omschakelconcentratie (vóór verdunningscorrectie)** heeft de
-voorkeurscurve voorrang. Zodra één behouden replicaat die grens bereikt of
-overschrijdt, gaat het volledige monster naar de andere curve. 
+voorkeurscurve voorrang. Zodra het patiëntresultaat uit de gemiddelde invoer
+die grens bereikt of overschrijdt, gaat het volledige patiëntmonster naar de
+andere curve. Voor controles en standaarden geldt de grens per behouden well.
 
 Een onbruikbare voorkeurscurve, verzadiging of een resultaat buiten
 het bereik kan ook tot gebruikt van de andere curve leiden. Als overschrijding van de

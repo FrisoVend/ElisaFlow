@@ -43,9 +43,9 @@ class FittedReportingRangeTests(unittest.TestCase):
                     ])
                     self.assertEqual(calculated[0].limit, lower)
                     self.assertEqual(calculated[-1].limit, upper)
-                    np.testing.assert_allclose([calculated[1].concentration, calculated[2].concentration], expected, rtol=1e-8)
-                    self.assertTrue(np.isnan(calculated[0].concentration))
-                    self.assertTrue(np.isnan(calculated[-1].concentration))
+                    np.testing.assert_allclose([calculated[1].value, calculated[2].value], expected, rtol=1e-8)
+                    self.assertTrue(np.isnan(calculated[0].value))
+                    self.assertTrue(np.isnan(calculated[-1].value))
 
     def test_empty_or_single_point_overlap_is_a_recognized_calibration_failure(self):
         for configured in ((20, 40), (16, 20), (0.1, 1)):
@@ -69,14 +69,14 @@ class CalibrationEndpointTests(unittest.TestCase):
                 self.assertEqual([value.status for value in results], [
                     ResultStatus.BELOW_RANGE, ResultStatus.IN_RANGE, ResultStatus.IN_RANGE, ResultStatus.IN_RANGE, ResultStatus.ABOVE_RANGE,
                 ])
-                self.assertEqual(results[1].concentration, 0.01)
-                self.assertEqual(results[3].concentration, 0.1)
-                self.assertAlmostEqual(results[2].concentration, 0.05)
+                self.assertEqual(results[1].value, 0.01)
+                self.assertEqual(results[3].value, 0.1)
+                self.assertAlmostEqual(results[2].value, 0.05)
                 self.assertEqual(curve.calculate_concentration(low_response), 0.01)
                 self.assertEqual(results[0].limit, 0.01)
                 self.assertEqual(results[-1].limit, 0.1)
-                self.assertTrue(np.isnan(results[0].concentration))
-                self.assertTrue(np.isnan(results[-1].concentration))
+                self.assertTrue(np.isnan(results[0].value))
+                self.assertTrue(np.isnan(results[-1].value))
 
 
 if __name__ == "__main__":

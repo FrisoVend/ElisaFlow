@@ -41,8 +41,7 @@
             "cv_warning_percent": 20.0,
             "recovery_warning_percent": 20.0,
             "result_decimals": 1,
-            "calibration_decimals": 1,
-            "show_result_cv": false
+            "calibration_decimals": 1
         }
     }
 }

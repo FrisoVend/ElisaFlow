@@ -50,7 +50,7 @@ class CalibrationPlotTests(unittest.TestCase):
 
     def test_fixed_curve_uses_concentrations_before_patient_dilution_for_its_display_range(self):
         samples = samples_with_statistics([
-            {"sample_type": "Unknown", "sample_dilution": 10, "result_mean": value} for value in (100, 1000)
+            {"sample_type": "Unknown", "sample_dilution": 10, "result": value} for value in (100, 1000)
         ])
         figure = plot_calibration(samples, self.model, self.parameters, input_statistics=(), curve_was_fitted=False)
         np.testing.assert_allclose(figure.axes[0].lines[0].get_xdata()[[0, -1]], [10, 100])

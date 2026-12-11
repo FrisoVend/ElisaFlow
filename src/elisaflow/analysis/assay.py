@@ -6,13 +6,14 @@ from math import isfinite, isinf
 import numpy as np
 
 from elisaflow.analysis.calculation import calculate_samples
-from elisaflow.analysis.sample_updates import clear_result, map_wells
+from elisaflow.analysis.sample_updates import map_wells
 from elisaflow.analysis.wavelengths import measurement_inputs, select_measurement_results
 from elisaflow.calibration.errors import CalibrationError
 from elisaflow.configuration.assay_settings import AssaySettings, ReplicateFilterSettings, ValidationScope, WavelengthCalibrationSettings
 from elisaflow.models import (
     AnalysisResult,
     AssayData,
+    CalculatedResult,
     CalculationDetails,
     CalculationMethod,
     MeasurementResult,
@@ -121,12 +122,14 @@ class AssayAnalyzer:
                     if flag:
                         reason = message
                 wells.append(replace(
-                    clear_result(well),
+                    well, result=None,
                     included=not bool(reason), exclusion_reason=reason,
                     extinction=NAN, replicate_mean=NAN, replicate_deviation_percent=NAN,
                     curve_extinction=None, back_calculated_concentration=None,
                 ))
-            prepared.append(replace(sample, dilution=dilution if patient else 1.0, measurements=tuple(wells), calculation_input_scale=None))
+            prepared.append(replace(
+                sample, dilution=dilution if patient else 1.0, measurements=tuple(wells), calculation_input_scale=None, result=CalculatedResult(),
+            ))
         return tuple(prepared)
 
     def _analyze_measurement(self, data: AssayData, wavelength_nm: int) -> MeasurementResult:

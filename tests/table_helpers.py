@@ -6,7 +6,7 @@ from math import isnan
 
 import pandas as pd
 
-from elisaflow.models import ResponseScale, Sample
+from elisaflow.models import CalculatedResult, ResponseScale, Sample
 
 
 def well_table(samples: Iterable[Sample]) -> pd.DataFrame:
@@ -14,7 +14,8 @@ def well_table(samples: Iterable[Sample]) -> pd.DataFrame:
     for sample in samples:
         for well in sample.measurements:
             row = asdict(well)
-            row["result_status"] = well.result_status.value
+            result = well.result or CalculatedResult()
+            row.update(result=result.value, result_status=result.status.value, result_limit=result.limit if result.limit is not None else float("nan"))
             row["included_in_analysis"] = row.pop("included")
             row.update(
                 sample_id=sample.sample_id,
@@ -51,12 +52,13 @@ def sample_table(samples: Iterable[Sample]) -> pd.DataFrame:
             "sample_concentration": sample.concentration if sample.concentration is not None else float("nan"),
             "count": sum(not isnan(well.extinction) for well in sample.retained),
             "used_wells": ", ".join(sample.used_wells),
-            "result_status": sample.result_status.value,
-            "result_limit": sample.result_limit if sample.result_limit is not None else float("nan"),
+            "result": sample.result.value,
+            "result_status": sample.result.status.value,
+            "result_limit": sample.result.limit if sample.result.limit is not None else float("nan"),
             "selected_wavelength_nm": sample.selected_wavelength_nm if sample.selected_wavelength_nm is not None else float("nan"),
             "selection_reason": sample.selection_reason,
         }
-        for name in ("extinction", "result", "curve_extinction", "back_calculated_concentration"):
+        for name in ("extinction", "curve_extinction", "back_calculated_concentration"):
             statistics = ResponseScale.BLANK_CORRECTED.statistics(sample) if name == "extinction" else getattr(sample, name)
             row.update({f"{name}_{metric}": value for metric, value in asdict(statistics).items()})
         row["recovery_percent"] = sample.recovery_percent
@@ -69,13 +71,14 @@ def sample_table(samples: Iterable[Sample]) -> pd.DataFrame:
         "sample_concentration",
         "count",
         "used_wells",
+        "result",
         "result_status",
         "result_limit",
         "selected_wavelength_nm",
         "selection_reason",
         *(
             f"{metric}_{statistic}"
-            for metric in ("extinction", "result", "curve_extinction", "back_calculated_concentration")
+            for metric in ("extinction", "curve_extinction", "back_calculated_concentration")
             for statistic in ("mean", "sd", "cv_percent")
         ),
         "recovery_percent",

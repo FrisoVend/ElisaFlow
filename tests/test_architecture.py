@@ -15,7 +15,7 @@ from test_multi_wavelength import dual_data, dual_settings, mixed_calibration, s
 from elisaflow.analysis.assay import AssayAnalyzer
 from elisaflow.analysis.wavelengths import select_measurement_results
 from elisaflow.configuration.assay_settings import AssaySettings, CalibrationSettings
-from elisaflow.models import AnalysisResult, AssayData, MeasurementResult, ResultStatus
+from elisaflow.models import AnalysisResult, AssayData, CalculatedResult, MeasurementResult, ResultStatus
 
 
 class ConfigurationContractTests(unittest.TestCase):
@@ -71,20 +71,18 @@ class ConfigurationContractTests(unittest.TestCase):
 
 
 class MeasurementPipelineTests(unittest.TestCase):
-    def test_contradictory_preferred_result_cannot_override_a_valid_alternate(self):
+    def test_unavailable_preferred_patient_result_cannot_override_a_valid_alternate(self):
         settings = dual_settings()
         result = AssayAnalyzer(dual_data(), settings).analyze()
         measurements = dict(result.measurement_results)
         primary = measurements[450]
         measurements[450] = replace(primary, samples=tuple(
-            replace(sample, measurements=tuple(
-                replace(well, result=12, result_status=ResultStatus.ABOVE_RANGE, result_limit=10) for well in sample.measurements
-            )) if sample.sample_id == "p1" else sample for sample in primary.samples
+            replace(sample, result=CalculatedResult()) if sample.sample_id == "p1" else sample for sample in primary.samples
         ))
         patient = next(sample for sample in select_measurement_results(measurements, settings.measurement) if sample.sample_id == "p1")
         self.assertEqual(patient.selected_wavelength_nm, 405)
-        self.assertEqual(patient.result_status, ResultStatus.IN_RANGE)
-        self.assertAlmostEqual(patient.result.mean, 20, places=5)
+        self.assertEqual(patient.result.status, ResultStatus.IN_RANGE)
+        self.assertAlmostEqual(patient.result.value, 20, places=5)
 
     def test_assay_can_be_analyzed_repeatedly_without_mutating_the_inputs(self):
         data = dual_data()
@@ -135,7 +133,7 @@ class MeasurementPipelineTests(unittest.TestCase):
                 self.assertIsInstance(measurement, MeasurementResult)
                 self.assertNotIsInstance(measurement, AnalysisResult)
                 self.assertFalse(hasattr(measurement, "measurement_results"))
-        self.assertAlmostEqual(sample_table(single.samples).set_index("sample_id").loc["p1", "result_mean"], 20, places=5)
+        self.assertAlmostEqual(sample_table(single.samples).set_index("sample_id").loc["p1", "result"], 20, places=5)
 
     def test_mismatched_sample_identity_cannot_switch_into_another_sample(self):
         data = dual_data()

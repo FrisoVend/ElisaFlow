@@ -82,8 +82,8 @@ class ReferenceWavelengthTests(unittest.TestCase):
                     self.assertAlmostEqual(measurement.blank_value, 0.01 if wavelength == 450 else 0.005)
                     self.assertEqual(measurement.label, f"{wavelength} − 620 nm")
                 patients = sample_table(result.samples).set_index("sample_id")
-                self.assertAlmostEqual(patients.loc["p1", "result_mean"], 20, places=5)
-                self.assertAlmostEqual(patients.loc["p2", "result_mean"], 2, places=5)
+                self.assertAlmostEqual(patients.loc["p1", "result"], 20, places=5)
+                self.assertAlmostEqual(patients.loc["p2", "result"], 2, places=5)
                 pd.testing.assert_frame_equal(well_table(data.samples), original)
 
     def test_raw_saturation_still_switches_the_whole_sample(self):
@@ -92,7 +92,7 @@ class ReferenceWavelengthTests(unittest.TestCase):
         result = AssayAnalyzer(data, settings).analyze()
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
         self.assertEqual(patient["selected_wavelength_nm"], 405)
-        self.assertAlmostEqual(patient["result_mean"], 20, places=5)
+        self.assertAlmostEqual(patient["result"], 20, places=5)
 
     def test_disabled_signal_does_not_make_another_replicates_reference_unusable(self):
         data, settings = reference_case()
@@ -105,7 +105,7 @@ class ReferenceWavelengthTests(unittest.TestCase):
         _readings.loc[_readings["well"].eq(well), "disabled"] = True
         data = replace(data, samples=samples_from_records(_readings.to_dict("records")))
         patient = sample_table(AssayAnalyzer(data, settings).analyze().samples).set_index("sample_id").loc["p1"]
-        self.assertAlmostEqual(patient["result_mean"], 20, places=5)
+        self.assertAlmostEqual(patient["result"], 20, places=5)
 
     def test_all_invalid_reference_replicates_keep_an_unavailable_patient(self):
         for switching in (False, True):
@@ -117,7 +117,7 @@ class ReferenceWavelengthTests(unittest.TestCase):
                 data = replace(data, samples=samples_from_records(_readings.to_dict("records")))
                 result = AssayAnalyzer(data, settings).analyze()
                 patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
-                self.assertTrue(np.isnan(patient["result_mean"]))
+                self.assertTrue(np.isnan(patient["result"]))
                 self.assertEqual(patient["count"], 0)
                 self.assertEqual(patient["result_status"], ResultStatus.UNAVAILABLE.value)
 
@@ -125,7 +125,7 @@ class ReferenceWavelengthTests(unittest.TestCase):
         data, settings = reference_case(switching=False)
         data = AssayData(samples_from_records(well_table(data.samples).drop(columns=['saturated', 'disabled', 'sample_dilution']).to_dict('records')), data.metadata)
         result = AssayAnalyzer(data, settings).analyze()
-        self.assertAlmostEqual(sample_table(result.samples).set_index("sample_id").loc["p1", "result_mean"], 20, places=5)
+        self.assertAlmostEqual(sample_table(result.samples).set_index("sample_id").loc["p1", "result"], 20, places=5)
 
     def test_invalid_reference_invalidates_both_channels_without_hiding_the_patient(self):
         for switching in (False, True):
@@ -143,9 +143,9 @@ class ReferenceWavelengthTests(unittest.TestCase):
                         data = replace(data, samples=samples_from_records(_readings.to_dict("records")))
                     result = AssayAnalyzer(data, settings).analyze()
                     patients = sample_table(result.samples).set_index("sample_id")
-                    self.assertTrue(np.isnan(patients.loc["p1", "result_mean"]))
+                    self.assertTrue(np.isnan(patients.loc["p1", "result"]))
                     self.assertEqual(patients.loc["p1", "result_status"], ResultStatus.UNAVAILABLE.value)
-                    self.assertAlmostEqual(patients.loc["p2", "result_mean"], 2, places=5)
+                    self.assertAlmostEqual(patients.loc["p2", "result"], 2, places=5)
                     for measurement in result.measurement_results.values():
                         self.assertTrue(well_table(measurement.samples)["reference_invalid"].any())
 
@@ -219,6 +219,6 @@ class ReferenceWavelengthTests(unittest.TestCase):
                 signal["source_extinction"] += reference["source_extinction"]
                 raw = AssayData(samples_from_records(pd.concat([signal, reference], ignore_index=True).to_dict('records')), metadata)
                 actual = AssayAnalyzer(raw, settings).analyze()
-                np.testing.assert_allclose(sample_table(actual.samples)["result_mean"], sample_table(expected.samples)["result_mean"], rtol=1e-10, equal_nan=True)
+                np.testing.assert_allclose(sample_table(actual.samples)["result"], sample_table(expected.samples)["result"], rtol=1e-10, equal_nan=True)
                 np.testing.assert_allclose(sample_table(actual.samples)["extinction_mean"], sample_table(expected.samples)["extinction_mean"], atol=1e-14)
                 self.assertEqual(actual.validation_status, expected.validation_status)

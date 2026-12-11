@@ -7,8 +7,9 @@ from math import isfinite
 from elisaflow.configuration.assay_settings import ValidationCriterion
 from elisaflow.models import (
     AnalysisResult,
+    CalculatedResult,
     MeasurementResult,
-    ResultQualification,
+    ResultStatus,
     Sample,
     SampleType,
     Statistics,
@@ -20,12 +21,12 @@ from elisaflow.sample_selection import select_samples
 
 @dataclass(frozen=True)
 class QualityControlSummary:
-    """Unrounded acceptance mean, pooled replicate CV and shared result qualification."""
+    """Unrounded acceptance value, extinction CV and optional calculated outcome."""
 
     mean: float | None
     cv_percent: float | None = None
     message: str = ""
-    result_qualification: ResultQualification | None = None
+    outcome: CalculatedResult | None = None
 
 
 def summarize_quality_control(
@@ -36,19 +37,26 @@ def summarize_quality_control(
 ) -> QualityControlSummary:
     """Select and summarize the criterion's target on its validated response scale.
 
-    Acceptance averages sample means equally; CV pools retained replicate values.
+    Acceptance averages sample values equally; CV pools retained extinctions.
     Blank extinction uses the stored usable blank mean, including zero, and can
     still be evaluated when the caller supplies no blank sample records.
     """
     samples = criterion.select(samples)
     extinction = criterion.metric == ValidationMetric.EXTINCTION
     scale = criterion.limits.response_scale
-    qualification = ResultQualification.combine(sample.result_qualification for sample in samples) if not extinction and samples else None
+    if not extinction:
+        if not samples:
+            return QualityControlSummary(None, message="Geen metingen gevonden voor dit monster.")
+        outcome = CalculatedResult.combine(sample.result for sample in samples)
+        return QualityControlSummary(
+            outcome.value if outcome.status == ResultStatus.IN_RANGE else None,
+            outcome=outcome, message="Elk monster moet een eindige gemiddelde meetwaarde voor deze grootheid hebben.",
+        )
 
     def summary(mean: float | None = None, message: str = "") -> QualityControlSummary:
-        return QualityControlSummary(mean, message=message, result_qualification=qualification)
+        return QualityControlSummary(mean, message=message)
 
-    statistics = tuple(scale.statistics(sample) if extinction else sample.result for sample in samples)
+    statistics = tuple(scale.statistics(sample) for sample in samples)
     if criterion.uses_blank_value:
         result = summary(
             blank_value if blank_value is not None and isfinite(blank_value) else None,
@@ -64,13 +72,13 @@ def summarize_quality_control(
     if not samples or result.mean is None:
         return result
     wavelengths = {sample.selected_wavelength_nm for sample in samples if sample.selected_wavelength_nm is not None}
-    if len(wavelengths) > 1 and extinction:
+    if len(wavelengths) > 1:
         return summary(message="Extincties van verschillende golflengten kunnen niet worden samengevoegd.")
     if len(samples) == 1 and not criterion.uses_blank_value:
         cv = statistics[0].cv_percent
     else:
         values = (
-            scale.value_for(well) if extinction else well.result
+            scale.value_for(well)
             for sample in samples for well in sample.retained
         )
         cv = Statistics.calculate(values).cv_percent

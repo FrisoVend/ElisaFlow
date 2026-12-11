@@ -174,7 +174,7 @@ class PowerLawTests(unittest.TestCase):
             with self.subTest(fixed=calculation.parameters is not None), TemporaryDirectory() as directory:
                 result = AssayAnalyzer(data, AssaySettings("test.skax", "lot", calculation=calculation)).analyze()
                 patient = next(sample for sample in result.samples if sample.sample_id == "patient")
-                self.assertAlmostEqual(patient.result.mean, 6, places=5)
+                self.assertAlmostEqual(patient.result.value, 6, places=5)
                 self.assertAlmostEqual(result.calculation_details.curve.parameters.C, 0.02 if calculation.parameters else 0.12, places=6)
                 path = PdfReportWriter(result, analyst="operator").write(Path(directory) / "power-law.pdf")
                 with pymupdf.open(path) as document:
@@ -204,7 +204,7 @@ class PowerLawTests(unittest.TestCase):
         result = AssayAnalyzer(data, settings).analyze()
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
         self.assertEqual(patient["selected_wavelength_nm"], 405)
-        self.assertAlmostEqual(patient["result_mean"], 20, places=5)
+        self.assertAlmostEqual(patient["result"], 20, places=5)
         standards = well_table(result.measurement_results[405].samples)
         standards = standards.loc[standards["sample_type"].eq("Standard")]
         np.testing.assert_allclose(standards["back_calculated_concentration"], standards["sample_concentration"], rtol=1e-6)

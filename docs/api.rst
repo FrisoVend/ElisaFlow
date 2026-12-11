@@ -108,6 +108,18 @@ assay-instellingen. ``result.samples`` bevat de geselecteerde monsters,
 ``result.measurement_results`` de uitkomsten per golflengte en
 ``result.validation_results`` de QC-beoordelingen van de geselecteerde resultaten.
 
+Elk monster bewaart één ``CalculatedResult`` in ``sample.result``. Dit heeft
+``value`` voor een numerieke uitslag, ``status`` voor de resultaatkwalificatie
+en ``limit`` voor een onder- of bovengrens. Een grens of onbeschikbare uitslag
+heeft geen numerieke waarde; een numerieke uitslag heeft geen grens.
+Hetzelfde model wordt gebruikt voor kalibratie, samenvoegen, verdunning en QC.
+
+De afzonderlijke extincties blijven in ``sample.measurements`` beschikbaar
+voor hun gemiddelde en CV. ``well.result`` is alleen een optionele,
+onverdunde welluitkomst voor QC-diagnostiek, golflengteselectie en
+verzadigingsbeoordeling. De uiteindelijke monsteruitslag wordt tijdens de
+analyse vastgelegd en bij rapportage niet opnieuw uit wells afgeleid.
+
 Bouwen en controleren
 ---------------------
 

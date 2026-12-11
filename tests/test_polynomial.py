@@ -6,7 +6,7 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 from fixtures import assay_metadata, samples_from_records
-from table_helpers import sample_table, well_table
+from table_helpers import sample_table
 
 from elisaflow.analysis.assay import AssayAnalyzer
 from elisaflow.calibration.curves import create_calibration_curve
@@ -288,7 +288,7 @@ class PolynomialTests(unittest.TestCase):
                 )
                 result = AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), assay_metadata()), settings).analyze()
                 self.assertEqual(result.calculation_details.calibration_settings.fit_model, name)
-                np.testing.assert_allclose(well_table(result.samples).loc[well_table(result.samples)["sample_type"] == "Unknown", "result"], 6)
+                np.testing.assert_allclose(sample_table(result.samples).loc[sample_table(result.samples)["sample_type"] == "Unknown", "result"], 6)
                 samples = sample_table(result.samples)
                 standards = samples[(samples["sample_type"] == "Standard") & (samples["sample_concentration"] > 0)]
                 np.testing.assert_allclose(standards["recovery_percent"], 100, rtol=1e-6)

@@ -13,7 +13,9 @@ Volgorde
    na referentieaftrek. Lege patiëntposities worden bepaald vóór blancoaftrek.
 3. **Per analysegolflengte rekenen.** Onbruikbare wells worden uitgesloten;
    daarna volgen blancoverwerking, replicaatfiltering en de formule of
-   kalibratie. Optionele kalibratievoorbewerking wordt per curve gedaan.
+   kalibratie. Patiëntresultaten worden éénmaal uit de gemiddelde behouden
+   invoer berekend. Optionele kalibratievoorbewerking wordt per well gedaan
+   voordat deze curve-invoer wordt gemiddeld.
    Berekende waarden bewaren de gebruikte extinctieschaal. Gefitte
    curven rapporteren alleen binnen het bereik van de behouden standaarden,
    eventueel verder beperkt door het ingestelde concentratiebereik.

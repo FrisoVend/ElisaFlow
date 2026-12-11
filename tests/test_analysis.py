@@ -90,9 +90,8 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(patient["count"], 1)
         self.assertEqual(patient["used_wells"], "A6")
         self.assertAlmostEqual(patient["extinction_mean"], -0.045)
-        self.assertAlmostEqual(patient["result_mean"], -0.18)
+        self.assertAlmostEqual(patient["result"], -0.18)
         self.assertTrue(np.isnan(patient["extinction_sd"]))
-        self.assertTrue(np.isnan(patient["result_sd"]))
         pd.testing.assert_frame_equal(frame, original)
         pd.testing.assert_frame_equal(well_table(analyzer.analyze().samples), well_table(result.samples))
 
@@ -118,7 +117,7 @@ class AnalysisTests(unittest.TestCase):
                     result = analyzer.analyze()
                     self.assertEqual(len(well_table(result.samples)), 2)
                     patient = sample_table(result.samples).iloc[1]
-                    self.assertTrue(np.isnan(patient["result_mean"]))
+                    self.assertTrue(np.isnan(patient["result"]))
 
     def test_json_acceptance_rules_are_attached_to_analysis_results(self) -> None:
         registry = AssayRegistry(Path(__file__).resolve().parents[1] / "configs")
@@ -239,7 +238,7 @@ class AnalysisTests(unittest.TestCase):
         (check,) = result.validation_results
         self.assertEqual(check.metric, ValidationMetric.RESULT)
         self.assertAlmostEqual(check.value, 2.5)
-        np.testing.assert_allclose(sample_table(result.samples)["result_mean"], [1, 4])
+        np.testing.assert_allclose(sample_table(result.samples)["result"], [1, 4])
         self.assertAlmostEqual(well_table(result.samples)["result"].mean(), 3)
         self.assertEqual(result.validation_status, ValidationStatus.PASSED)
 
@@ -293,7 +292,7 @@ class AnalysisTests(unittest.TestCase):
         self.assertIsNotNone(details.curve.diagnostics)
         self.assertEqual(details.curve.concentration_range, (0.25, 20.0))
         patients = sample_table(result.samples).loc[sample_table(result.samples)["sample_type"].eq("Unknown")]
-        np.testing.assert_allclose(patients["result_mean"], [1.0, 4.0], rtol=1e-6)
+        np.testing.assert_allclose(patients["result"], [1.0, 4.0], rtol=1e-6)
         self.assertEqual(len(patients), 2)
         second = analyzer.analyze()
         view = well_table(result.samples)
@@ -322,12 +321,11 @@ class AnalysisTests(unittest.TestCase):
                 self.assertIs(result.calculation_details.curve.parameters, self.parameters)
                 sample = sample_table(result.samples).iloc[0]
                 self.assertEqual(sample["count"], count)
-                for column in (
-                    "result_mean",
-                    "result_sd",
-                    "result_cv_percent",
-                ):
-                    self.assertTrue(np.isnan(sample[column]), column)
+                if np.isnan(invalid_response):
+                    self.assertTrue(np.isnan(sample["result"]))
+                else:
+                    mean = frame["source_extinction"].mean()
+                    self.assertAlmostEqual(sample["result"], FourPLModel().calculate_concentrations(mean, self.parameters))
 
     def test_calibration_keeps_results_with_their_wells_after_reordering(self) -> None:
         frame = pd.DataFrame({
@@ -346,11 +344,14 @@ class AnalysisTests(unittest.TestCase):
             with self.subTest(reordered=inputs is shuffled):
                 result = AssayAnalyzer(inputs, settings).analyze()
                 wells = well_table(result.samples).set_index("well")
-                np.testing.assert_allclose(wells.loc[["H12", "A3", "C7"], "result"], [6, 10, 15], rtol=1e-12)
+                samples = sample_table(result.samples).set_index("sample_id")
+                expected = FourPLModel().calculate_concentrations(np.mean(frame.loc[[0, 2], "source_extinction"]) - 0.05, self.parameters) * 3
+                self.assertAlmostEqual(samples.loc["paired", "result"], expected)
+                self.assertAlmostEqual(samples.loc["other", "result"], 10)
                 self.assertTrue(np.isnan(wells.loc["D2", "result"]))
                 self.assertFalse(wells.loc["D2", "included_in_analysis"])
                 np.testing.assert_allclose(wells.loc[frame["well"], "source_extinction"], frame["source_extinction"])
-        self.assertTrue(all(np.isnan(well.result) for sample in data.samples for well in sample.measurements))
+        self.assertTrue(all(well.result is None for sample in data.samples for well in sample.measurements))
 
     def test_equal_readings_in_distinct_wells_keep_independent_results(self) -> None:
         first, second = (
@@ -367,7 +368,12 @@ class AnalysisTests(unittest.TestCase):
             "patients": {"replicate_filter": {"response_scale": "blank_corrected", "max_deviation_percent": 100}},
         })
         result = AssayAnalyzer(data, settings).analyze()
-        np.testing.assert_allclose([well.result for sample in result.samples for well in sample.measurements], [3, 6, 10], rtol=1e-12)
+        paired, single = result.samples
+        expected = FourPLModel().calculate_concentrations(np.mean([first.source_extinction, second.source_extinction]), self.parameters) * 3
+        self.assertAlmostEqual(paired.result.value, expected)
+        self.assertAlmostEqual(single.result.value, 10)
+        self.assertEqual(paired.used_wells, ("A1", "A2"))
+        self.assertEqual(single.used_wells, ("B1",))
 
     def test_single_wavelength_rejects_duplicate_wells_across_or_within_samples(self) -> None:
         well = WellMeasurement(source_extinction=0.5, well="A1", wavelength_nm=450)
@@ -380,7 +386,7 @@ class AnalysisTests(unittest.TestCase):
             with self.subTest(samples=len(samples)), self.assertRaisesRegex(ValueError, "Dubbele wellmetingen"):
                 AssayAnalyzer(AssayData(samples, self.metadata), settings).analyze()
 
-    def test_concentration_statistics_use_calculated_replicates(self) -> None:
+    def test_patient_concentration_uses_mean_extinction_and_has_no_result_cv(self) -> None:
         frame = pd.DataFrame(
             {
                 "sample_id": ["patient", "patient", "single"],
@@ -392,17 +398,17 @@ class AnalysisTests(unittest.TestCase):
         settings = AssaySettings("test.skax", "lot", calculation=CalibrationSettings("4pl", self.parameters, response_scale="blank_corrected"))
         samples = sample_table(AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), settings).analyze().samples)
         self.assertNotIn("concentration_count", samples.columns)
-        self.assertNotIn("result", samples.columns)
+        self.assertNotIn("result_mean", samples.columns)
         patient = samples.loc[samples["sample_id"].eq("patient")].iloc[0]
         self.assertEqual(patient["count"], 2)
-        self.assertAlmostEqual(patient["result_mean"], 2.5)
-        self.assertAlmostEqual(patient["result_sd"], 3 / np.sqrt(2))
-        self.assertAlmostEqual(patient["result_cv_percent"], 100 * 3 / np.sqrt(2) / 2.5)
+        mean_extinction = np.mean(frame.loc[frame["sample_id"].eq("patient"), "source_extinction"])
+        expected = FourPLModel().calculate_concentrations(mean_extinction, self.parameters)
+        self.assertAlmostEqual(patient["result"], expected)
+        self.assertNotAlmostEqual(patient["result"], 2.5)
+        self.assertGreater(patient["extinction_cv_percent"], 0)
         single = samples.loc[samples["sample_id"].eq("single")].iloc[0]
         self.assertEqual(single["count"], 1)
-        self.assertAlmostEqual(single["result_mean"], 2.0)
-        self.assertTrue(np.isnan(single["result_sd"]))
-        self.assertTrue(np.isnan(single["result_cv_percent"]))
+        self.assertAlmostEqual(single["result"], 2.0)
 
     def test_ratio_statistics_use_blank_corrected_replicates(self) -> None:
         frame = pd.DataFrame(
@@ -418,24 +424,46 @@ class AnalysisTests(unittest.TestCase):
         )
         samples = sample_table(AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), settings).analyze().samples)
         self.assertNotIn("ratio_count", samples.columns)
-        self.assertNotIn("result", samples.columns)
+        self.assertNotIn("result_mean", samples.columns)
         patient = samples.loc[samples["sample_id"].eq("patient")].iloc[0]
         self.assertEqual(patient["count"], 2)
         self.assertAlmostEqual(patient["extinction_mean"], 1.5)
         self.assertAlmostEqual(patient["extinction_sd"], 1 / np.sqrt(2))
         self.assertAlmostEqual(patient["extinction_cv_percent"], 100 / np.sqrt(2) / 1.5)
-        self.assertAlmostEqual(patient["result_mean"], 3.0)
-        self.assertAlmostEqual(patient["result_sd"], np.sqrt(2))
-        self.assertAlmostEqual(patient["result_cv_percent"], 100 * np.sqrt(2) / 3)
+        self.assertAlmostEqual(patient["result"], 3.0)
         blank = samples.loc[samples["sample_id"].eq("blank")].iloc[0]
         self.assertEqual(blank["count"], 2)
-        self.assertAlmostEqual(blank["result_mean"], 0.0)
-        self.assertAlmostEqual(blank["result_sd"], 0.0)
-        self.assertTrue(np.isnan(blank["result_cv_percent"]))
+        self.assertAlmostEqual(blank["result"], 0.0)
         missing = samples.loc[samples["sample_id"].eq("missing")].iloc[0]
         self.assertEqual(missing["count"], 0)
-        for column in ("result_mean", "result_sd", "result_cv_percent"):
-            self.assertTrue(np.isnan(missing[column]), column)
+        self.assertTrue(np.isnan(missing["result"]))
+
+    def test_nonlinear_patient_formula_uses_mean_input_after_filtering(self) -> None:
+        from elisaflow.configuration.assay_settings import PatientSettings, ReplicateFilterSettings
+
+        sample = Sample("p", "Patient", SampleType.UNKNOWN, tuple(
+            WellMeasurement(well=f"A{index}", wavelength_nm=450, source_extinction=value)
+            for index, value in enumerate((1, 2, 20), 1)
+        ))
+        settings = AssaySettings(
+            "test.skax", "lot", calculation=FormulaSettings(Formula("sample * sample"), response_scale="raw"),
+            patients=PatientSettings(ReplicateFilterSettings(max_deviation_percent=150, max_exclusions=1, response_scale="raw")),
+        )
+        result = AssayAnalyzer(AssayData((sample,), self.metadata), settings).analyze()
+        (patient,) = result.samples
+        self.assertEqual(patient.used_wells, ("A1", "A2"))
+        self.assertAlmostEqual(patient.result.value, 2.25)
+        self.assertAlmostEqual(result.patient_extinction(patient).statistics.mean, 1.5)
+        self.assertGreater(result.patient_extinction(patient).statistics.cv_percent, 0)
+
+    def test_patient_formula_does_not_evaluate_individual_replicates(self) -> None:
+        sample = Sample("p", "Patient", SampleType.UNKNOWN, (
+            WellMeasurement(well="A1", wavelength_nm=450, source_extinction=0.5),
+            WellMeasurement(well="B1", wavelength_nm=450, source_extinction=1.5),
+        ))
+        settings = AssaySettings("test.skax", "lot", calculation=FormulaSettings(Formula("1 / (sample - 0.5)"), response_scale="raw"))
+        (patient,) = AssayAnalyzer(AssayData((sample,), self.metadata), settings).analyze().samples
+        self.assertEqual(patient.result.value, 2)
 
     def test_ratio_cutoff_uses_control_wells_and_returns_calculation_details(self) -> None:
         frame = pd.DataFrame(
@@ -451,7 +479,7 @@ class AnalysisTests(unittest.TestCase):
         )
         result = AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), settings).analyze()
 
-        self.assertAlmostEqual(well_table(result.samples).loc[3, "result"], 1 / 0.3)
+        self.assertAlmostEqual(sample_table(result.samples).iloc[-1]["result"], 1 / 0.3)
 
     def test_missing_standard_measurements_are_rejected(self) -> None:
         frame = pd.DataFrame(
@@ -481,7 +509,7 @@ class AnalysisTests(unittest.TestCase):
         analyzer = AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), settings)
         result = analyzer.analyze()
 
-        self.assertAlmostEqual(well_table(result.samples).loc[4, "result"], 1 / 0.129)
+        self.assertAlmostEqual(sample_table(result.samples).iloc[-1]["result"], 1 / 0.129)
         np.testing.assert_allclose(well_table(result.samples)["extinction"], [0, 0.29, 0.31, 0.3, 1])
         control = sample_table(result.samples).loc[sample_table(result.samples)["sample_type"].eq("Control")]
         self.assertAlmostEqual(control.iloc[0]["extinction_mean"], 0.3)
@@ -508,7 +536,8 @@ class AnalysisTests(unittest.TestCase):
         analyzer = AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), settings)
         result = analyzer.analyze()
 
-        np.testing.assert_allclose(well_table(result.samples)["result"].iloc[4:], [1.5, 0.5, 1 / 0.43])
+        np.testing.assert_allclose(well_table(result.samples)["result"].iloc[4:], [1.5, 0.5, np.nan])
+        self.assertAlmostEqual(sample_table(result.samples).iloc[-1]["result"], 1 / 0.43)
         np.testing.assert_allclose(well_table(result.samples)["extinction"], [0, 0.39, 0.41, 0.4, 0.6, 0.2, 0.4])
         self.assertEqual(result.validation_status, ValidationStatus.PASSED)
         checks = {check.sample_name: check for check in result.validation_results if check.metric == ValidationMetric.RESULT}
@@ -519,7 +548,8 @@ class AnalysisTests(unittest.TestCase):
         )
         changed = AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), changed_factor).analyze()
 
-        np.testing.assert_allclose(well_table(changed.samples)["result"].iloc[4:], [1.5, 0.5, 2])
+        np.testing.assert_allclose(well_table(changed.samples)["result"].iloc[4:], [1.5, 0.5, np.nan])
+        self.assertAlmostEqual(sample_table(changed.samples).iloc[-1]["result"], 2)
         pd.testing.assert_frame_equal(frame, original)
         pd.testing.assert_frame_equal(well_table(analyzer.analyze().samples), well_table(result.samples))
 
@@ -563,7 +593,8 @@ class AnalysisTests(unittest.TestCase):
         result = AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), settings).analyze()
 
         np.testing.assert_allclose(well_table(result.samples)["extinction"], [0.4, 0.2, 0.4])
-        np.testing.assert_allclose(well_table(result.samples)["result"], [4, 1.5, 2])
+        np.testing.assert_allclose(well_table(result.samples)["result"], [4, 1.5, np.nan])
+        self.assertAlmostEqual(sample_table(result.samples).iloc[-1]["result"], 2)
 
     def test_ratio_references_reject_missing_nonfinite_zero_and_noncontrol_targets(self) -> None:
         settings = AssaySettings(
@@ -612,7 +643,7 @@ class AnalysisTests(unittest.TestCase):
         )
         result = AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), settings).analyze()
 
-        self.assertAlmostEqual(well_table(result.samples).iloc[-1]["result"], 2.4)
+        self.assertAlmostEqual(sample_table(result.samples).iloc[-1]["result"], 2.4)
         self.assertAlmostEqual(well_table(result.samples).iloc[1]["result"], 32)
 
     def test_igg_preprocessing_uses_original_control_mean_for_configured_curve(self) -> None:
@@ -632,7 +663,7 @@ class AnalysisTests(unittest.TestCase):
         parameters = settings.calculation.parameters
         # The patient's corrected curve input is (0.5 - 0.1) * 0.86 / 0.8 = 0.43.
         expected = parameters.C * ((0.43 - parameters.A) / (parameters.D - 0.43)) ** (1 / parameters.B)
-        self.assertAlmostEqual(well_table(result.samples).loc[3, "result"], expected)
+        self.assertAlmostEqual(sample_table(result.samples).set_index("sample_id").loc["patient", "result"], expected)
         np.testing.assert_allclose(well_table(result.samples)["extinction"], [0, 0.6, 1, 0.4, 5])
         control = sample_table(result.samples).loc[sample_table(result.samples)["sample_type"].eq("Control")]
         self.assertAlmostEqual(control.iloc[0]["extinction_mean"], 0.8)
@@ -669,10 +700,11 @@ class AnalysisTests(unittest.TestCase):
         result = AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), settings).analyze()
 
         self.assertNotIn("preprocessed_extinction", well_table(result.samples))
-        np.testing.assert_allclose(well_table(result.samples)["result"], [0, 1, 16, 32, 2.8])
+        np.testing.assert_allclose(well_table(result.samples)["result"], [0, 1, 16, 32, np.nan])
+        self.assertAlmostEqual(sample_table(result.samples).iloc[-1]["result"], 2.8)
         positive = sample_table(result.samples).loc[sample_table(result.samples)["sample_id"].eq("positive")].iloc[0]
         self.assertAlmostEqual(positive["extinction_mean"], 0.3)
-        self.assertAlmostEqual(positive["result_mean"], 24)
+        self.assertAlmostEqual(positive["result"], 24)
         self.assertEqual(result.validation_status, ValidationStatus.PASSED)
         reversed_settings = replace(settings, calculation=replace(
             settings.calculation, control_overrides=dict(reversed(list(settings.calculation.control_overrides.items()))),
@@ -697,7 +729,7 @@ class AnalysisTests(unittest.TestCase):
             calculation=CalibrationSettings("4pl", self.parameters, preprocessing=Formula("(sample * 2)", {}), response_scale="blank_corrected"),
         )
         result = AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), settings).analyze()
-        np.testing.assert_allclose(well_table(result.samples)["result"].iloc[1:], [1, 4, 1])
+        np.testing.assert_allclose(sample_table(result.samples)["result"].iloc[1:], [1, 4, 1])
 
     def test_patient_concentrations_are_dilution_corrected_and_grouped_by_factor(self) -> None:
         frame = pd.DataFrame(
@@ -716,21 +748,20 @@ class AnalysisTests(unittest.TestCase):
         )
         analyzer = AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), settings)
         result = analyzer.analyze()
-        np.testing.assert_allclose(well_table(result.samples)["result"], [2, 8, 10, 40, 2])
+        np.testing.assert_allclose(well_table(result.samples)["result"], [np.nan, np.nan, np.nan, np.nan, 2])
         patients = sample_table(result.samples).loc[sample_table(result.samples)["sample_type"].eq("Unknown")]
         self.assertEqual(patients["sample_dilution"].tolist(), [2, 10])
         self.assertEqual(patients["count"].tolist(), [2, 2])
         self.assertEqual(patients["used_wells"].tolist(), ["A1, A2", "A3, A4"])
-        np.testing.assert_allclose(patients["result_mean"], [5, 25])
-        np.testing.assert_allclose(patients["result_sd"], [6 / np.sqrt(2), 30 / np.sqrt(2)])
+        np.testing.assert_allclose(patients["result"], [4, 20])
         pd.testing.assert_frame_equal(frame, original)
         pd.testing.assert_frame_equal(well_table(analyzer.analyze().samples), well_table(result.samples))
 
-        # Dilution cannot rescue a reading outside the curve's reporting range.
+        # Range qualification is applied to the mean input before dilution.
         frame.loc[0, "source_extinction"] = FourPLModel().calculate_extinctions(0.5, self.parameters)
         incomplete = sample_table(AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), settings).analyze().samples).iloc[0]
-        self.assertTrue(np.isnan(incomplete["result_mean"]))
-        self.assertTrue(np.isnan(incomplete["result_sd"]))
+        expected = FourPLModel().calculate_concentrations(frame.loc[:1, "source_extinction"].mean(), self.parameters) * 2
+        self.assertAlmostEqual(incomplete["result"], expected)
 
     def test_concentration_reporting_bounds_support_both_curve_directions_and_asymptote_orders(self) -> None:
         for a, d in ((2.2, 0.2), (0.2, 2.2)):
@@ -757,12 +788,11 @@ class AnalysisTests(unittest.TestCase):
                         )
                         result = AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), settings).analyze()
                         expected = ["below_range", "in_range", "in_range", "in_range", "above_range", "below_range", "above_range", "unavailable"]
-                        self.assertEqual(well_table(result.samples)["result_status"].tolist(), expected)
                         self.assertEqual(sample_table(result.samples)["result_status"].tolist(), expected)
-                        np.testing.assert_allclose(well_table(result.samples)["result"], [np.nan, 1, 2, 4, np.nan, np.nan, np.nan, np.nan])
+                        np.testing.assert_allclose(sample_table(result.samples)["result"], [np.nan, 1, 2, 4, np.nan, np.nan, np.nan, np.nan])
                         np.testing.assert_allclose(sample_table(result.samples)["result_limit"], [1, np.nan, np.nan, np.nan, 4, 1, 4, np.nan])
 
-    def test_bounded_replicates_require_matching_statuses_and_receive_patient_dilution(self) -> None:
+    def test_patient_bounds_use_mean_input_before_dilution_even_when_well_statuses_differ(self) -> None:
         groups = {
             "Below": [0.5, 0.75],
             "Above": [5, 8],
@@ -770,6 +800,8 @@ class AnalysisTests(unittest.TestCase):
             "Mixed": [0.5, 2],
             "Missing": [0.5, np.nan],
             "Opposite": [0.5, 8],
+            "HighMixed": [2, 8],
+            "FarAbove": [4, 8],
         }
         names = [name for name in groups for _ in groups[name]]
         concentrations = [value for values in groups.values() for value in values]
@@ -788,12 +820,13 @@ class AnalysisTests(unittest.TestCase):
         analyzer = AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), settings)
         result = analyzer.analyze()
         samples = sample_table(result.samples).set_index("sample_name")
-        self.assertEqual(samples["result_status"].tolist(), ["below_range", "above_range", "in_range", "unavailable", "unavailable", "unavailable"])
-        np.testing.assert_allclose(samples["result_limit"], [2.5, 10, np.nan, np.nan, np.nan, np.nan])
-        self.assertAlmostEqual(samples.loc["Inside", "result_mean"], 6.25)
-        for name in ("Below", "Above", "Mixed", "Missing", "Opposite"):
-            for metric in ("mean", "sd", "cv_percent"):
-                self.assertTrue(np.isnan(samples.loc[name, f"result_{metric}"]))
+        self.assertEqual(samples["result_status"].tolist(), ["below_range", "above_range", "in_range", "in_range", "unavailable", "in_range", "in_range", "above_range"])
+        np.testing.assert_allclose(samples["result_limit"], [2.5, 10, np.nan, np.nan, np.nan, np.nan, np.nan, 10])
+        for name in ("Inside", "Mixed", "Opposite", "HighMixed"):
+            readings = frame.loc[frame["sample_name"].eq(name), "source_extinction"]
+            expected = FourPLModel().calculate_concentrations(readings.mean(), self.parameters) * 2.5
+            self.assertAlmostEqual(samples.loc[name, "result"], expected)
+        self.assertTrue(samples.loc[["Below", "Above", "Missing"], "result"].isna().all())
         pd.testing.assert_frame_equal(sample_table(analyzer.analyze().samples), sample_table(result.samples))
 
     def test_zero_lower_reporting_limit_does_not_report_negative_concentration(self) -> None:
@@ -860,6 +893,19 @@ class AnalysisTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Voor verdunning gecorrigeerde concentraties moeten eindig zijn'):
             AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), settings).analyze()
 
+    def test_only_the_mean_patient_result_must_remain_finite_after_dilution(self) -> None:
+        from elisaflow.calibration.polynomial import QuadraticParameters
+
+        sample = Sample("p", "Patient", SampleType.UNKNOWN, (
+            WellMeasurement(well="A1", wavelength_nm=450, source_extinction=1e307),
+            WellMeasurement(well="B1", wavelength_nm=450, source_extinction=1e308),
+        ), dilution=2)
+        settings = AssaySettings("test.skax", "lot", calculation=CalibrationSettings(
+            "quadratic", QuadraticParameters(0, 1, 0), concentration_range=(1, 1e308), response_scale="raw",
+        ))
+        (patient,) = AssayAnalyzer(AssayData((sample,), self.metadata), settings).analyze().samples
+        self.assertAlmostEqual(patient.result.value / 1e308, 1.1)
+
     def test_fitted_controls_and_patient_dilution_leave_calibration_intact(self) -> None:
         nominal = np.repeat([0, 1, 5, 25, 100], 2)
         responses = FourPLModel().calculate_extinctions(nominal, self.parameters)
@@ -887,7 +933,7 @@ class AnalysisTests(unittest.TestCase):
         )
         result = AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), settings).analyze()
         self.assertEqual(result.validation_status, ValidationStatus.PASSED)
-        np.testing.assert_allclose(well_table(result.samples)["result"].iloc[-2:], [2, 30], rtol=1e-6)
+        np.testing.assert_allclose(sample_table(result.samples)["result"].iloc[-2:], [2, 30], rtol=1e-6)
         diagnostics = result.calculation_details.curve.diagnostics
         np.testing.assert_allclose(diagnostics.predictions, responses + 0.05, rtol=1e-6)
         np.testing.assert_allclose(diagnostics.back_calculated, nominal, rtol=1e-6, atol=1e-9)
@@ -920,7 +966,7 @@ class AnalysisTests(unittest.TestCase):
                 else:
                     self.assertEqual(patients.iloc[0]["count"], 0)
                     self.assertEqual(patients.iloc[0]["used_wells"], "")
-                    self.assertTrue(np.isnan(patients.iloc[0]["result_mean"]))
+                    self.assertTrue(np.isnan(patients.iloc[0]["result"]))
             frame[name] = [False, "false"]
             with self.subTest(malformed_flag=name), self.assertRaisesRegex(ValueError, 'waar of onwaar'):
                 AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), settings).analyze()
@@ -971,8 +1017,8 @@ class AnalysisTests(unittest.TestCase):
                     samples = sample_table(result.samples).set_index("sample_id")
                     self.assertEqual(samples.loc["patient", "count"], 1)
                     self.assertEqual(samples.loc["patient", "used_wells"], "A7")
-                    self.assertAlmostEqual(samples.loc["patient", "result_mean"], 2)
-                    self.assertAlmostEqual(samples.loc["other", "result_mean"], 3)
+                    self.assertAlmostEqual(samples.loc["patient", "result"], 2)
+                    self.assertAlmostEqual(samples.loc["other", "result"], 3)
                     positive = next(
                         check for check in result.validation_results
                         if check.sample_key == (SampleType.CONTROL, "Positive") and check.metric == ValidationMetric.EXTINCTION
@@ -986,7 +1032,7 @@ class AnalysisTests(unittest.TestCase):
                     self.assertTrue(excluded["exclusion_reason"].str.contains(reason).all())
                     if flag == "saturated":
                         self.assertEqual(samples.loc["flagged", "count"], 0)
-                        self.assertTrue(np.isnan(samples.loc["flagged", "result_mean"]))
+                        self.assertTrue(np.isnan(samples.loc["flagged", "result"]))
                     else:
                         self.assertNotIn("flagged", samples.index)
                     pd.testing.assert_frame_equal(frame, original)
@@ -1033,10 +1079,10 @@ class AnalysisTests(unittest.TestCase):
         samples = sample_table(result.samples).set_index("sample_id")
         self.assertEqual(list(samples.index), ["paired", "saturated"])
         self.assertEqual(samples.loc["paired", "count"], 1)
-        self.assertTrue(np.isnan(samples.loc["paired", "result_mean"]))
+        self.assertTrue(np.isnan(samples.loc["paired", "result"]))
         self.assertEqual(samples.loc["paired", "result_status"], ResultStatus.UNAVAILABLE.value)
         self.assertEqual(samples.loc["saturated", "count"], 0)
-        self.assertTrue(np.isnan(samples.loc["saturated", "result_mean"]))
+        self.assertTrue(np.isnan(samples.loc["saturated", "result"]))
         self.assertEqual(samples.loc["saturated", "result_status"], ResultStatus.UNAVAILABLE.value)
         self.assertEqual(samples.loc["saturated", "sample_dilution"], 10)
 
@@ -1067,7 +1113,7 @@ class AnalysisTests(unittest.TestCase):
                 optional = next(check for check in result.validation_results if check.sample_key == (SampleType.CONTROL, "Optional"))
                 self.assertIsNone(optional.value)
                 self.assertEqual(optional.status, ValidationStatus.NOT_EVALUATED)
-                self.assertAlmostEqual(sample_table(result.samples).iloc[-1]["result_mean"], 2)
+                self.assertAlmostEqual(sample_table(result.samples).iloc[-1]["result"], 2)
                 for index, message in ((0, 'geen bruikbare blancometingen'), (1, "Geen metingen gevonden voor controle 'Grens'")):
                     with self.subTest(required=index):
                         frame.loc[index, flag] = True
@@ -1117,7 +1163,7 @@ class AnalysisTests(unittest.TestCase):
         )
         result = AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), self.metadata), settings).analyze()
         patients = sample_table(result.samples).loc[sample_table(result.samples)["sample_type"].eq("Unknown")]
-        np.testing.assert_allclose(patients["result_mean"], [1, 4], rtol=1e-6)
+        np.testing.assert_allclose(patients["result"], [1, 4], rtol=1e-6)
         standards = well_table(result.samples).loc[well_table(result.samples)["sample_type"].eq("Standard")]
         np.testing.assert_allclose(standards["curve_extinction"], responses, rtol=1e-6)
         self.assertIsNone(result.calculation_details.curve.diagnostics)
@@ -1178,7 +1224,7 @@ class AnalysisTests(unittest.TestCase):
         )
         # A low-end replicate is outside the reporting range, but its fit
         # diagnostic remains available for the standard's calibration recovery.
-        self.assertTrue(np.isnan(standards.iloc[1]["result_mean"]))
+        self.assertTrue(np.isnan(standards.iloc[1]["result"]))
         self.assertTrue(np.isfinite(standards.iloc[1]["back_calculated_concentration_mean"]))
         pd.testing.assert_frame_equal(frame, original)
 

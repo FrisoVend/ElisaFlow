@@ -138,7 +138,7 @@ class CalibrationResponseTests(unittest.TestCase):
                 np.testing.assert_allclose(diagnostics.predictions, standards["source_extinction"], atol=1e-8)
                 np.testing.assert_allclose(standards["curve_extinction"], standards["source_extinction"])
                 np.testing.assert_allclose(wells["extinction"], wells["source_extinction"] - 0.1)
-                np.testing.assert_allclose(wells.loc[wells["sample_type"] == "Unknown", "result"], 7.5, rtol=1e-6)
+                self.assertAlmostEqual(next(sample for sample in result.samples if sample.sample_type == SampleType.UNKNOWN).result.value, 7.5, places=5)
                 np.testing.assert_allclose(wells.loc[wells["sample_type"] == "Control", "result"], 1, rtol=1e-6)
                 samples = sample_table(result.samples)
                 standards_summary = samples[samples["sample_type"] == "Standard"]
@@ -167,7 +167,7 @@ class CalibrationResponseTests(unittest.TestCase):
                 settings = AssaySettings("test.skax", "lot", calculation=CalibrationSettings("4pl", parameters, response_scale=scale))
                 result = AssayAnalyzer(data, settings).analyze()
                 patient = well_table(result.samples)[well_table(result.samples)["sample_type"] == "Unknown"]
-                np.testing.assert_allclose(patient["result"], 7.5)
+                self.assertAlmostEqual(next(sample for sample in result.samples if sample.sample_type == SampleType.UNKNOWN).result.value, 7.5)
                 expected_input = patient["source_extinction"] - (result.blank_value if scale == "blank_corrected" else 0)
                 np.testing.assert_allclose(patient["curve_extinction"], expected_input)
                 self.assertIsNone(result.calculation_details.curve.diagnostics)
@@ -187,7 +187,7 @@ class CalibrationResponseTests(unittest.TestCase):
                 diagnostics = result.calculation_details.curve.diagnostics
                 np.testing.assert_allclose(diagnostics.weights, standards["extinction"] ** -2)
                 np.testing.assert_allclose(diagnostics.predictions, standards["extinction"], atol=1e-8)
-                np.testing.assert_allclose(wells.loc[wells["sample_type"] == "Unknown", "result"], 7.5, rtol=1e-6)
+                self.assertAlmostEqual(next(sample for sample in result.samples if sample.sample_type == SampleType.UNKNOWN).result.value, 7.5, places=5)
                 np.testing.assert_allclose(wells.loc[wells["sample_type"] == "Control", "result"], 1, rtol=1e-6)
                 patient = next(sample for sample in result.samples if sample.sample_type == SampleType.UNKNOWN)
                 self.assertAlmostEqual(result.patient_extinction(patient).scale.blank_subtracted, 0.08)
@@ -214,7 +214,8 @@ class CalibrationResponseTests(unittest.TestCase):
             inputs = frame["source_extinction"].to_numpy() * 0.9
             inputs[frame["sample_type"].eq("Blank")] = np.nan
             expected = FourPLModel().calculate_concentrations(inputs, parameters)
-            np.testing.assert_allclose(well_table(result.samples)["result"], expected, equal_nan=True)
+            np.testing.assert_allclose(well_table(result.samples)["result"].iloc[:-1], expected[:-1], equal_nan=True)
+            self.assertAlmostEqual(result.samples[-1].result.value, expected[-1])
             np.testing.assert_allclose(well_table(result.samples)["curve_extinction"], inputs, equal_nan=True)
             np.testing.assert_allclose(well_table(result.samples)["extinction"], [0, 0.7, 0.9, 1.7, 1])
 
@@ -239,9 +240,9 @@ class CalibrationResponseTests(unittest.TestCase):
         self.assertAlmostEqual(result.blank_value, 0.1)
         self.assertEqual(result.validation_status, ValidationStatus.PASSED)
         samples = sample_table(result.samples).set_index("sample_id")
-        np.testing.assert_allclose(samples.loc[["s1", "s2", "s4", "control", "patient"], "result_mean"], [1, 2, 4, 4, 2])
+        np.testing.assert_allclose(samples.loc[["s1", "s2", "s4", "control", "patient"], "result"], [1, 2, 4, 4, 2])
         self.assertEqual(samples.loc["blank", "extinction_mean"], 0)
-        self.assertTrue(np.isnan(samples.loc["blank", "result_mean"]))
+        self.assertTrue(np.isnan(samples.loc["blank", "result"]))
         blank = next(sample for sample in result.samples if sample.sample_type == SampleType.BLANK)
         self.assertTrue(all(well.included and well.curve_extinction is None for well in blank.measurements))
 

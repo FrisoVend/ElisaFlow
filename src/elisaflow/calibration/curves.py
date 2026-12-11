@@ -15,7 +15,7 @@ from elisaflow.calibration.fitting import CalibrationModel, FitDiagnostics, fit_
 from elisaflow.calibration.logistic import FivePLModel, FivePLParameters, FourPLModel, FourPLParameters, LogisticParameters
 from elisaflow.calibration.polynomial import CubicModel, CubicParameters, QuadraticModel, QuadraticParameters
 from elisaflow.calibration.power_law import PowerLawModel, PowerLawParameters
-from elisaflow.models import ResultStatus
+from elisaflow.models import CalculatedResult, ResultStatus
 
 if TYPE_CHECKING:
     from elisaflow.configuration.assay_settings import CalibrationSettings
@@ -26,15 +26,6 @@ NumericResult = float | NDArray[np.float64]
 
 def _numeric_result(values: NDArray[np.float64]) -> NumericResult:
     return float(values) if values.ndim == 0 else values
-
-
-@dataclass(frozen=True)
-class CalibratedValue:
-    """Concentration and reporting qualification before patient dilution."""
-
-    concentration: float
-    status: ResultStatus
-    limit: float = float("nan")
 
 
 @dataclass(frozen=True)
@@ -72,7 +63,7 @@ class CalibrationCurve[P]:
             concentrations = np.where(below | above, np.nan, concentrations)
         return _numeric_result(concentrations)
 
-    def calculate_results(self, extinctions: ArrayLike) -> tuple[CalibratedValue, ...]:
+    def calculate_results(self, extinctions: ArrayLike) -> tuple[CalculatedResult, ...]:
         """Invert and qualify responses on this curve's reporting range."""
         responses = np.asarray(extinctions, dtype=float)
         if responses.ndim != 1:
@@ -86,7 +77,7 @@ class CalibrationCurve[P]:
         results = []
         for response, concentration in zip(responses, concentrations, strict=True):
             status = ResultStatus.IN_RANGE if np.isfinite(concentration) else ResultStatus.UNAVAILABLE
-            limit = float("nan")
+            limit = None
             if bounds is not None and not np.isfinite(concentration) and np.isfinite(response):
                 lower, upper, low_response, high_response = bounds
                 increasing = low_response < high_response
@@ -96,12 +87,13 @@ class CalibrationCurve[P]:
                     status, limit = ResultStatus.BELOW_RANGE, lower
                 if above:
                     status, limit = ResultStatus.ABOVE_RANGE, upper
-            results.append(CalibratedValue(float(concentration), status, limit))
+            value = float(concentration) if status == ResultStatus.IN_RANGE else float("nan")
+            results.append(CalculatedResult(value, status, limit))
         return tuple(results)
 
-    def calculate_bound(self, response: float, *, above: bool) -> CalibratedValue:
+    def calculate_bound(self, response: float, *, above: bool) -> CalculatedResult:
         """Qualify a strict response bound without treating it as a measurement."""
-        unavailable = CalibratedValue(float("nan"), ResultStatus.UNAVAILABLE)
+        unavailable = CalculatedResult()
         if self.concentration_range is None or not np.isfinite(response):
             return unavailable
         lower, upper = self.concentration_range
@@ -116,7 +108,7 @@ class CalibrationCurve[P]:
             return unavailable
         if not above_concentration and lower <= 0:
             return unavailable
-        return CalibratedValue(
+        return CalculatedResult(
             float("nan"),
             ResultStatus.ABOVE_RANGE if above_concentration else ResultStatus.BELOW_RANGE,
             upper if above_concentration else lower,

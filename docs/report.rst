@@ -67,6 +67,9 @@ Patiëntresultaten
 
 De extinctie en bijbehorende CV volgen de gebruikte
 berekening: **Ext** voor ruwe extinctie, **ΔExt** na blancoaftrek.
+De uitslag wordt éénmaal uit deze gemiddelde invoer berekend. Alleen de
+extinctie heeft een CV-kolom. Deze CV beschrijft de overeenkomst tussen de
+wells en is geen maat voor de nauwkeurigheid van de uiteindelijke concentratie.
 Bij kalibratievoorbewerking blijven deze korte labels staan; de vergelijking
 van de voorbewerking staat in het legendavak van de bijbehorende kalibratiegrafiek.
 

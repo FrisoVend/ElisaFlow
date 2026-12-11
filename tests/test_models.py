@@ -7,20 +7,18 @@ from table_helpers import sample_table, well_table
 
 from elisaflow.analysis.assay import AssayAnalyzer
 from elisaflow.calibration.fitting import FitDiagnostics
-from elisaflow.configuration.assay_settings import AssaySettings, FormulaSettings, ValidationScope
+from elisaflow.configuration.assay_settings import AssaySettings, FormulaSettings
 from elisaflow.formulas.expressions import Formula
 from elisaflow.models import (
     AssayData,
+    CalculatedResult,
     ResponseScale,
-    ResultQualification,
     ResultStatus,
     Sample,
     SampleType,
     Statistics,
-    ValidationStatus,
     WellMeasurement,
 )
-from elisaflow.quality_control.validation import AssayValidator
 
 
 class ResultOwnershipTests(unittest.TestCase):
@@ -37,8 +35,8 @@ class ResultOwnershipTests(unittest.TestCase):
         )
         analyzer = AssayAnalyzer(data, settings)
         result = analyzer.analyze()
-        self.assertEqual(result.samples[0].result.mean, 1)
-        self.assertEqual(result.samples[1].result.mean, 2)
+        self.assertEqual(result.samples[0].result.value, 1)
+        self.assertEqual(result.samples[1].result.value, 2)
         for obj, attribute, value in ((data, "samples", ()), (control, "name", "Changed"), (control.measurements[0], "source_extinction", 999)):
             with self.subTest(attribute=attribute), self.assertRaises(FrozenInstanceError):
                 setattr(obj, attribute, value)
@@ -106,41 +104,44 @@ class ResultOwnershipTests(unittest.TestCase):
         self.assertAlmostEqual(statistics.sd, np.sqrt(0.32))
         self.assertAlmostEqual(statistics.cv_percent, 100 * np.sqrt(0.32) / 0.5)
 
-    def test_contradictory_result_fields_are_unavailable_in_statistics_tables_and_qc(self):
-        scope = ValidationScope.from_dict({"controls": {"QC": {"result": {"min": 0, "max": 20}}}})
+    def test_contradictory_outcomes_are_rejected_at_construction(self):
         for values in (
-            {"result": 12, "result_status": ResultStatus.ABOVE_RANGE, "result_limit": 10},
-            {"result": 12, "result_status": ResultStatus.UNAVAILABLE},
-            {"result": 12, "result_status": ResultStatus.IN_RANGE, "result_limit": 10},
-            {"result_status": ResultStatus.IN_RANGE},
-            {"result_status": ResultStatus.ABOVE_RANGE},
+            {"value": 12, "status": ResultStatus.ABOVE_RANGE, "limit": 10},
+            {"value": 12, "status": ResultStatus.UNAVAILABLE},
+            {"value": 12, "status": ResultStatus.IN_RANGE, "limit": 10},
+            {"status": ResultStatus.IN_RANGE}, {"status": ResultStatus.ABOVE_RANGE},
+            {"status": ResultStatus.BELOW_RANGE, "limit": float("inf")},
+            {"status": ResultStatus.UNAVAILABLE, "limit": 10},
         ):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                CalculatedResult(**values)
+
+    def test_all_sample_types_store_one_outcome_independent_of_well_diagnostics(self):
+        for kind in SampleType:
+            with self.subTest(kind=kind):
+                sample = Sample("s", "Sample", kind, (
+                    WellMeasurement(well="G1", wavelength_nm=450, source_extinction=1, result=CalculatedResult.numeric(12)),
+                ))
+                self.assertEqual(sample.result.status, ResultStatus.UNAVAILABLE)
+                calculated = replace(sample, result=CalculatedResult.numeric(10))
+                self.assertEqual(calculated.result.value, 10)
+                self.assertFalse(hasattr(calculated.result, "cv_percent"))
+
+    def test_outcome_combination_averages_numbers_and_requires_agreeing_bounds(self):
+        above = CalculatedResult(status=ResultStatus.ABOVE_RANGE, limit=10)
+        below = CalculatedResult(status=ResultStatus.BELOW_RANGE, limit=1)
+        self.assertEqual(CalculatedResult.combine(map(CalculatedResult.numeric, [2, 4])).value, 3)
+        self.assertEqual(CalculatedResult.combine([above, above]), above)
+        for values in ([], [above, below], [above, CalculatedResult.numeric(4)], [CalculatedResult(), above]):
             with self.subTest(values=values):
-                sample = Sample("c", "QC", SampleType.CONTROL, (WellMeasurement(well="F1", wavelength_nm=450, source_extinction=1, **values),))
-                self.assertTrue(np.isnan(sample.result.mean))
-                self.assertEqual(sample.result_qualification, ResultQualification())
-                self.assertIsNone(sample.result_limit)
-                self.assertEqual(sample_table((sample,)).iloc[0]["result_status"], "unavailable")
-                (check,) = AssayValidator(scope).validate((sample,))
-                self.assertIsNone(check.value)
-                self.assertEqual(check.result_status, ResultStatus.UNAVAILABLE)
-                self.assertEqual(check.status, ValidationStatus.NOT_EVALUATED)
+                self.assertEqual(CalculatedResult.combine(values).status, ResultStatus.UNAVAILABLE)
 
-    def test_excluded_well_does_not_overrule_a_retained_numeric_result(self):
-        sample = Sample("p", "Patient", SampleType.UNKNOWN, (
-            WellMeasurement(well="G1", wavelength_nm=450, source_extinction=1, result=12, result_status=ResultStatus.IN_RANGE),
-            WellMeasurement(well="H1", wavelength_nm=450, source_extinction=1, included=False, result=99, result_status=ResultStatus.ABOVE_RANGE, result_limit=10),
-        ))
-        self.assertEqual(sample.result_status, ResultStatus.IN_RANGE)
-        self.assertEqual(sample.result.mean, 12)
-
-    def test_result_qualification_rejects_missing_nonfinite_or_misplaced_bounds(self):
-        for status, limit in (
-            (ResultStatus.ABOVE_RANGE, None), (ResultStatus.BELOW_RANGE, float("inf")),
-            (ResultStatus.IN_RANGE, 10), (ResultStatus.UNAVAILABLE, 10),
-        ):
-            with self.subTest(status=status, limit=limit), self.assertRaises(ValueError):
-                ResultQualification(status, limit)
+    def test_outcome_dilution_scales_values_and_bounds_and_rejects_overflow(self):
+        self.assertEqual(CalculatedResult.numeric(3).diluted(2).value, 6)
+        self.assertEqual(CalculatedResult(status=ResultStatus.ABOVE_RANGE, limit=10).diluted(2).limit, 20)
+        for result in (CalculatedResult.numeric(10), CalculatedResult(status=ResultStatus.ABOVE_RANGE, limit=10)):
+            with self.subTest(result=result), self.assertRaisesRegex(ValueError, "Voor verdunning gecorrigeerde"):
+                result.diluted(1e308)
 
 
 if __name__ == "__main__":

@@ -125,9 +125,9 @@ class ResponseScaleTests(unittest.TestCase):
                     subtracted = (blank or 0) if scale == ResponseScale.BLANK_CORRECTED else 0
                     inputs = np.array([0.95, 1.15]) - subtracted
                     control_mean = 0.69 - subtracted
-                    self.assertAlmostEqual(patient.result.mean, inputs.mean() / control_mean)
+                    self.assertAlmostEqual(patient.result.value, inputs.mean() / control_mean)
                     control_subtracted = (blank or 0) if control_scale == ResponseScale.BLANK_CORRECTED else 0
-                    self.assertAlmostEqual(control.result.mean, 1 + 0.69 - control_subtracted)
+                    self.assertAlmostEqual(control.result.value, 1 + 0.69 - control_subtracted)
                     actual = result.patient_extinction(patient)
                     self.assertEqual(actual.scale.response_scale, scale)
                     if scale == ResponseScale.BLANK_CORRECTED and blank is not None:
@@ -162,8 +162,8 @@ class ResponseScaleTests(unittest.TestCase):
                 result = AssayAnalyzer(data, settings).analyze()
                 control = next(sample for sample in result.samples if sample.sample_type == SampleType.CONTROL)
                 patient = next(sample for sample in result.samples if sample.sample_type == SampleType.UNKNOWN)
-                self.assertAlmostEqual(control.result.mean, factor * 0.59)
-                self.assertAlmostEqual(patient.result.mean, factor * 0.85)
+                self.assertAlmostEqual(control.result.value, factor * 0.59)
+                self.assertAlmostEqual(patient.result.value, factor * 0.85)
 
     def test_saved_curves_and_extinction_criteria_require_explicit_scales(self):
         for parameters in (None, {"A": 2, "B": -1, "C": 1, "D": 0}):
@@ -256,7 +256,7 @@ class ResponseScaleTests(unittest.TestCase):
                     np.testing.assert_allclose(diagnostics.weights, expected ** -2)
                     np.testing.assert_allclose(diagnostics.predictions, expected, atol=1e-10)
                     patient = next(sample for sample in result.samples if sample.sample_type == SampleType.UNKNOWN)
-                    self.assertAlmostEqual(patient.result.mean, 10)
+                    self.assertAlmostEqual(patient.result.value, 10)
                     self.assertAlmostEqual(result.patient_extinction(patient).statistics.mean, 0.95 - blank)
                     applied_blank = result.patient_extinction(patient).scale.blank_subtracted
                     if curve_scale == "blank_corrected":
@@ -282,9 +282,11 @@ class ResponseScaleTests(unittest.TestCase):
         for raw, corrected in zip(results[0].samples, results[1].samples, strict=True):
             self.assertEqual(raw.key, corrected.key)
             np.testing.assert_allclose(
-                [[well.extinction, well.curve_extinction, well.result] for well in raw.measurements],
-                [[well.extinction, well.curve_extinction, well.result] for well in corrected.measurements], equal_nan=True,
+                [[well.extinction, well.curve_extinction] for well in raw.measurements],
+                [[well.extinction, well.curve_extinction] for well in corrected.measurements], equal_nan=True,
             )
+            self.assertEqual(raw.result.status, corrected.result.status)
+            np.testing.assert_allclose(raw.result.value, corrected.result.value)
         np.testing.assert_array_equal(
             results[0].calculation_details.curve.diagnostics.weights, results[1].calculation_details.curve.diagnostics.weights,
         )

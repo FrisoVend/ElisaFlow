@@ -1,16 +1,24 @@
-"""Calculate retained wells and record the exact input scale with their results."""
+"""Calculate patient means and QC wells on their recorded input scales."""
 
 from dataclasses import dataclass, replace
-from math import isfinite, isinf
+from math import isfinite
 
 import numpy as np
 
-from elisaflow.analysis.sample_updates import clear_result, map_wells
-from elisaflow.calibration.curves import CalibratedValue, CalibrationCurve, create_calibration_curve
+from elisaflow.analysis.sample_updates import map_wells
+from elisaflow.calibration.curves import CalibrationCurve, create_calibration_curve
 from elisaflow.calibration.errors import CalibrationError
 from elisaflow.configuration.assay_settings import CalibrationSettings, FormulaSettings
 from elisaflow.formulas.expressions import Formula
-from elisaflow.models import CalculationDetails, ExtinctionScale, ResponseScale, ResultStatus, Sample, SampleType, WellMeasurement
+from elisaflow.models import (
+    CalculatedResult,
+    CalculationDetails,
+    ExtinctionScale,
+    ResponseScale,
+    Sample,
+    SampleType,
+    WellMeasurement,
+)
 from elisaflow.sample_selection import select_samples
 
 NAN = float("nan")
@@ -64,7 +72,7 @@ class _SampleCalculation:
     def calculate(self, samples: tuple[Sample, ...]) -> CalculationOutcome:
         outcome = self._calculate_calibration(samples) if isinstance(self.calculation, CalibrationSettings) else self._calculate_formula(samples)
         samples = tuple(
-            replace(sample, measurements=tuple(map(clear_result, sample.measurements)))
+            replace(sample, result=CalculatedResult())
             if sample.sample_type == SampleType.UNKNOWN and any(well.reference_invalid and not well.disabled for well in sample.measurements)
             else sample
             for sample in outcome.samples
@@ -113,17 +121,19 @@ class _SampleCalculation:
                 if sample.sample_type == SampleType.CONTROL
                 else self.calculation.formula
             )
-            values = self._evaluate(samples, np.array([self._input(well, response_scale) for well in sample.measurements]), formula, response_scale)
-            calculated.append(
-                replace(
-                    sample,
-                    calculation_input_scale=scale,
-                    measurements=tuple(
-                        replace(well, result=float(value), result_status=ResultStatus.IN_RANGE if isfinite(value) else ResultStatus.UNAVAILABLE)
-                        for well, value in zip(sample.measurements, values, strict=True)
-                    ),
+            if sample.sample_type == SampleType.UNKNOWN:
+                mean = response_scale.statistics(sample).mean
+                value = float(self._evaluate(samples, np.array([mean]), formula, response_scale)[0])
+                result = CalculatedResult.numeric(value)
+                wells = tuple(replace(well, result=None) for well in sample.measurements)
+            else:
+                values = self._evaluate(samples, np.array([self._input(well, response_scale) for well in sample.measurements]), formula, response_scale)
+                wells = tuple(
+                    replace(well, result=CalculatedResult.numeric(value) if well.included else None)
+                    for well, value in zip(sample.measurements, values, strict=True)
                 )
-            )
+                result = CalculatedResult.combine(well.result for well in wells if well.included)
+            calculated.append(replace(sample, calculation_input_scale=scale, result=result, measurements=wells))
         return CalculationOutcome(
             tuple(calculated), CalculationDetails(formula_settings=self.calculation), self.input_scale,
         )
@@ -151,18 +161,31 @@ class _SampleCalculation:
                 return CalculationOutcome(samples, CalculationDetails(calibration_settings=settings, calibration_error=str(error)), None)
         else:
             curve = create_calibration_curve(settings)
-        values = curve.calculate_results(inputs)
+        # Ordinary patient wells need no separate concentration. QC wells and
+        # saturation conflicts retain individual outcomes for diagnostics/selection.
+        diagnostic_samples = {
+            sample.key for sample in samples
+            if sample.sample_type != SampleType.UNKNOWN or any(well.saturation_unresolved and not well.disabled for well in sample.measurements)
+        }
+        indices = [index for index, (sample, _) in enumerate(readings) if sample.key in diagnostic_samples]
+        values = dict(zip(indices, curve.calculate_results(inputs[indices]), strict=True))
         saturation = self._saturation_evidence(samples)
         back_calculated = dict(zip(standards, curve.diagnostics.back_calculated, strict=True)) if curve.was_fitted else {}
         calculated = {
-            well.key: self._calculated_well(
-                sample, well, self._saturated_result(sample, well, curve, saturation) or value, float(response), back_calculated.get(index),
+            well.key: replace(
+                well,
+                result=(self._saturated_result(sample, well, curve, saturation) or values.get(index)) if (
+                    well.included or sample.sample_type == SampleType.UNKNOWN and well.saturation_unresolved and not well.disabled and not well.reference_invalid
+                ) else None,
+                curve_extinction=float(response), back_calculated_concentration=back_calculated.get(index),
             )
-            for index, ((sample, well), value, response) in enumerate(zip(readings, values, inputs, strict=True))
+            for index, ((sample, well), response) in enumerate(zip(readings, inputs, strict=True))
         }
         samples = map_wells(samples, lambda sample, well: well if sample.sample_type == SampleType.BLANK else calculated[well.key])
         samples = tuple(
-            replace(sample, calculation_input_scale=self.input_scale) if sample.sample_type != SampleType.BLANK else sample for sample in samples
+            replace(sample, calculation_input_scale=self.input_scale, result=self._calibration_result(sample, curve))
+            if sample.sample_type != SampleType.BLANK else sample
+            for sample in samples
         )
         details = CalculationDetails(
             curve=curve,
@@ -170,6 +193,19 @@ class _SampleCalculation:
             curve_r_squared=self._calibration_r_squared(samples, curve) if curve.was_fitted else None,
         )
         return CalculationOutcome(samples, details, self.input_scale)
+
+    @staticmethod
+    def _calibration_result(sample: Sample, curve: CalibrationCurve) -> CalculatedResult:
+        """Calculate one outcome; unresolved saturation must agree with the other wells."""
+        patient = sample.sample_type == SampleType.UNKNOWN
+        if patient and not any(well.saturation_unresolved and not well.disabled for well in sample.measurements):
+            (result,) = curve.calculate_results(np.array([sample.curve_extinction.mean]))
+        else:
+            result = CalculatedResult.combine(
+                well.result or CalculatedResult() for well in sample.measurements
+                if well.included or patient and well.saturation_unresolved and not well.disabled
+            )
+        return result.diluted(sample.dilution) if patient else result
 
     def _calibration_r_squared(self, samples: tuple[Sample, ...], curve: CalibrationCurve) -> float | None:
         """Compare standard means on the recorded curve-input scale."""
@@ -207,42 +243,10 @@ class _SampleCalculation:
 
     def _saturated_result(
         self, sample: Sample, well: WellMeasurement, curve: CalibrationCurve, evidence: tuple[float, float, float] | None,
-    ) -> CalibratedValue | None:
+    ) -> CalculatedResult | None:
         if sample.sample_type != SampleType.UNKNOWN or not well.saturation_unresolved or well.disabled or well.reference_invalid or evidence is None:
             return None
         raw_bound, slope, intercept = evidence
         response = raw_bound - (well.reference_extinction or 0)
         response -= self.input_scale.blank_subtracted or 0
         return curve.calculate_bound(slope * response + intercept, above=slope > 0)
-
-    @staticmethod
-    def _calculated_well(
-        sample: Sample,
-        well: WellMeasurement,
-        calculated: CalibratedValue,
-        response: float,
-        back_calculated: float | None,
-    ) -> WellMeasurement:
-        value = calculated.concentration if well.included else NAN
-        qualified = well.included or (
-            sample.sample_type == SampleType.UNKNOWN and well.saturation_unresolved and not well.disabled and not well.reference_invalid
-            and calculated.status in (ResultStatus.BELOW_RANGE, ResultStatus.ABOVE_RANGE)
-        )
-        status = calculated.status if qualified else ResultStatus.UNAVAILABLE
-        limit = calculated.limit if qualified else NAN
-        finite_before_dilution = isfinite(value)
-        if sample.sample_type == SampleType.UNKNOWN:
-            value *= sample.dilution
-            limit *= sample.dilution
-        if finite_before_dilution and not isfinite(value):
-            raise ValueError("Voor verdunning gecorrigeerde concentraties moeten eindig zijn.")
-        if isinf(limit):
-            raise ValueError("Voor verdunning gecorrigeerde concentratiegrenzen moeten eindig zijn.")
-        return replace(
-            well,
-            result=value,
-            result_status=status,
-            result_limit=limit,
-            curve_extinction=response,
-            back_calculated_concentration=back_calculated,
-        )

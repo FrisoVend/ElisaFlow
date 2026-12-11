@@ -4,6 +4,6 @@ protocols = "protocols"
 configs = "configs"
 results = "resultaten"
 
-# Store only the location here; the salted password hash stays in a separate file.
+# Store only the location here, the salted password hash stays in a separate file.
 [access_control]
 password_file = ".secrets/assay-editor.hash"

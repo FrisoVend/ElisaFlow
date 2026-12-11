@@ -97,13 +97,13 @@ class FormulaAnalysisTests(unittest.TestCase):
     def test_ap50_uses_control_means_and_does_not_clip_scores(self):
         original = self.frame.copy(deep=True)
         result = self.analyze()
-        np.testing.assert_allclose(well_table(result.samples)["result"].iloc[1:], [90, 110, -10, 10, 40, 60, -30, 130])
+        np.testing.assert_allclose(well_table(result.samples)["result"].iloc[1:], [90, 110, -10, 10, np.nan, np.nan, np.nan, np.nan])
         patients = sample_table(result.samples).set_index("sample_id")
-        self.assertAlmostEqual(patients.loc["x", "result_mean"], 50)
-        self.assertAlmostEqual(patients.loc["p", "result_mean"], 100)
-        self.assertAlmostEqual(patients.loc["n", "result_mean"], 0)
+        self.assertAlmostEqual(patients.loc["x", "result"], 50)
+        self.assertAlmostEqual(patients.loc["p", "result"], 100)
+        self.assertAlmostEqual(patients.loc["n", "result"], 0)
         self.assertEqual(self.settings.result.to_dict(), {"label": "Score", "unit": "%"})
-        self.assertFalse(self.settings.report.show_result_cv)
+        self.assertNotIn("show_result_cv", self.settings.report.to_dict())
         pd.testing.assert_frame_equal(self.frame, original)
 
     def test_result_validation_and_control_overrides_share_reference_semantics(self):
@@ -118,7 +118,7 @@ class FormulaAnalysisTests(unittest.TestCase):
         result = self.analyze(settings)
         # Control overrides never change references used elsewhere.
         np.testing.assert_allclose(well_table(result.samples)["result"].iloc[1:5], [230, 270, 350, 550])
-        self.assertAlmostEqual(sample_table(result.samples).set_index("sample_id").loc["x", "result_mean"], 50)
+        self.assertAlmostEqual(sample_table(result.samples).set_index("sample_id").loc["x", "result"], 50)
         self.assertEqual(result.validation_status, ValidationStatus.PASSED)
 
     def test_equal_control_means_and_missing_controls_stop_analysis(self):
@@ -141,7 +141,7 @@ class FormulaAnalysisTests(unittest.TestCase):
                 response_scale="blank_corrected",
             ),
         )
-        np.testing.assert_allclose(well_table(self.analyze(settings).samples)["result"], [1, 2])
+        np.testing.assert_allclose(sample_table(self.analyze(settings).samples)["result"], [1, 2])
 
     def test_required_reference_means_are_checked_when_all_readings_saturated(self):
         self.frame = self.frame.loc[~self.frame.sample_type.eq("Blank")].copy()

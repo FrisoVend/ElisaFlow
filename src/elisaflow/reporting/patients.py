@@ -102,10 +102,10 @@ def _patient_table(context: ReportContext, patients: tuple[tuple[Sample, ScaledS
             TableColumn("sample_dilution", "Verd.", border_after=True),
             tuple(Paragraph(format_number(sample.dilution, missing=""), cell_style) for sample, _ in patients),
         ))
-    for metric, summaries in (
-        (ValidationMetric.EXTINCTION, tuple(extinction.statistics if extinction is not None else Statistics() for _, extinction in patients)),
-        (ValidationMetric.RESULT, tuple(sample.result for sample, _ in patients)),
-    ):
+    extinction_statistics = tuple(extinction.statistics if extinction is not None else Statistics() for _, extinction in patients)
+    for metric in (ValidationMetric.EXTINCTION, ValidationMetric.RESULT):
+        means = tuple(value.mean for value in extinction_statistics) if metric == ValidationMetric.EXTINCTION else tuple(sample.result.value for sample, _ in patients)
+        cvs = tuple(value.cv_percent for value in extinction_statistics) if metric == ValidationMetric.EXTINCTION else ()
         if metric == ValidationMetric.RESULT:
             columns.append(_PatientColumn(
                 TableColumn("result_gap", "", border_after=True),
@@ -115,14 +115,14 @@ def _patient_table(context: ReportContext, patients: tuple[tuple[Sample, ScaledS
             extinction_label if metric == ValidationMetric.EXTINCTION
             else metric_label(metric, context.result.settings.result.label, context.result.settings.result.unit)
         )
-        has_cv = (metric == ValidationMetric.EXTINCTION or context.report.show_result_cv) and any(is_finite_number(value.cv_percent) for value in summaries)
+        has_cv = any(is_finite_number(value) for value in cvs)
         decimals = metric_decimals(metric, context.report)
         mean_cells = []
-        for (sample, extinction), statistics in zip(patients, summaries, strict=True):
+        for (sample, extinction), mean in zip(patients, means, strict=True):
             if metric == ValidationMetric.RESULT:
-                text = format_result(statistics.mean, sample.result_status.value, sample.result_limit, decimals)
+                text = format_result(mean, sample.result.status.value, sample.result.limit, decimals)
             else:
-                text = format_number(statistics.mean, decimals)
+                text = format_number(mean, decimals)
                 if len(extinction_labels) > 1 and extinction is not None:
                     text = f"{format_extinction_scale(extinction.scale)} {text}"
             mean_cells.append(Paragraph(escape(text), number_style))
@@ -145,10 +145,10 @@ def _patient_table(context: ReportContext, patients: tuple[tuple[Sample, ScaledS
                 ),
                 tuple(
                     Paragraph(
-                        format_number(value.cv_percent, context.report.percentage_decimals, missing=""),
-                        cv_warning_style if is_finite_number(value.cv_percent) and value.cv_percent > context.report.cv_warning_percent else number_style,
+                        format_number(value, context.report.percentage_decimals, missing=""),
+                        cv_warning_style if is_finite_number(value) and value > context.report.cv_warning_percent else number_style,
                     )
-                    for value in summaries
+                    for value in cvs
                 ),
             ))
 

@@ -3,9 +3,9 @@
 from dataclasses import replace
 from math import isfinite
 
-from elisaflow.analysis.sample_updates import clear_result, map_wells
+from elisaflow.analysis.sample_updates import map_wells
 from elisaflow.configuration.assay_settings import MeasurementSettings, SaturationSettings
-from elisaflow.models import AssayData, MeasurementResult, ResultQualification, ResultStatus, Sample, SampleType, WellMeasurement
+from elisaflow.models import AssayData, CalculatedResult, MeasurementResult, ResultStatus, Sample, SampleType, WellMeasurement
 
 _WellMap = dict[tuple[int, str], tuple[Sample, WellMeasurement]]
 
@@ -113,7 +113,7 @@ def select_measurement_results(results: dict[int, MeasurementResult], settings: 
         if chosen is None:
             sample = replace(
                 sample,
-                measurements=tuple(map(clear_result, sample.measurements)),
+                result=CalculatedResult(),
                 selected_wavelength_nm=None,
                 selection_reason="no_usable_result",
             )
@@ -134,12 +134,17 @@ def _select_sample(
     preferred: Sample, alternate: Sample, cutoff: float, *, primary_usable: bool, alternate_usable: bool,
 ) -> tuple[Sample | None, str]:
     """Apply the concentration cutoff first, then handle unusable results and bounds."""
-    outcome = _channel_result(preferred) if primary_usable else ResultQualification()
-    other_outcome = _channel_result(alternate) if alternate_usable else ResultQualification()
+    outcome = _channel_result(preferred) if primary_usable else CalculatedResult()
+    other_outcome = _channel_result(alternate) if alternate_usable else CalculatedResult()
     status, limit = outcome.status, outcome.limit
     other_status, other_limit = other_outcome.status, other_outcome.limit
     dilution = preferred.dilution if preferred.sample_type == SampleType.UNKNOWN else 1.0
-    if any(isfinite(well.result) and well.result / dilution >= cutoff for well in preferred.retained):
+    reaches_cutoff = (
+        isfinite(preferred.result.value) and preferred.result.value / dilution >= cutoff
+        if preferred.sample_type == SampleType.UNKNOWN
+        else any(well.result is not None and well.result.value >= cutoff for well in preferred.retained)
+    )
+    if reaches_cutoff:
         return (alternate if other_status != ResultStatus.UNAVAILABLE else None), "concentration_cutoff"
     if status == ResultStatus.IN_RANGE:
         return preferred, "preferred"
@@ -161,10 +166,10 @@ def _select_sample(
     return None, "no_usable_result"
 
 
-def _channel_result(sample: Sample) -> ResultQualification:
+def _channel_result(sample: Sample) -> CalculatedResult:
     if any(
-        (well.reference_invalid or well.saturation_unresolved and well.result_status == ResultStatus.UNAVAILABLE) and not well.disabled
+        (well.reference_invalid or well.saturation_unresolved and (well.result is None or well.result.status == ResultStatus.UNAVAILABLE)) and not well.disabled
         for well in sample.measurements
     ):
-        return ResultQualification()
-    return sample.result_qualification
+        return CalculatedResult()
+    return sample.result

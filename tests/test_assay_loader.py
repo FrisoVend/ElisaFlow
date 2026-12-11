@@ -85,7 +85,7 @@ class AssayLoaderTests(unittest.TestCase):
             "lot_number": "lot", "calculation": {"response_scale": "blank_corrected", "method": "formula", "expression": "sample / cutoff", "references": {"cutoff": "Cutoff"}},
         })
         result = AssayAnalyzer(data, settings).analyze()
-        self.assertAlmostEqual(result.samples[-1].result.mean, 2)
+        self.assertAlmostEqual(result.samples[-1].result.value, 2)
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
     def test_only_recorded_wells_are_loaded_without_missing_value_placeholders(self):
@@ -226,5 +226,5 @@ class AssayLoaderTests(unittest.TestCase):
             loaded = AssayLoader.load(self.path, measurement_settings=settings.measurement)
             expected = sample_table(AssayAnalyzer(original, settings).analyze().samples).set_index("sample_id").sort_index()
             actual = sample_table(AssayAnalyzer(loaded, settings).analyze().samples).set_index("sample_id").sort_index()
-            np.testing.assert_allclose(actual["result_mean"], expected["result_mean"], rtol=1e-8, equal_nan=True)
+            np.testing.assert_allclose(actual["result"], expected["result"], rtol=1e-8, equal_nan=True)
             np.testing.assert_allclose(actual["extinction_mean"], expected["extinction_mean"], rtol=1e-12, equal_nan=True)

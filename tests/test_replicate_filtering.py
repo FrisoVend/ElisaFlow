@@ -145,7 +145,7 @@ class PatientReplicateFilteringTests(unittest.TestCase):
             with self.subTest(patient=identity):
                 patient = sample_table(result.samples).set_index("sample_id").loc[identity]
                 self.assertEqual(patient["count"], 2)
-                self.assertAlmostEqual(patient["result_mean"], mean)
+                self.assertAlmostEqual(patient["result"], mean)
                 self.assertEqual(patient["used_wells"], wells)
         self.assertEqual(sample_table(result.samples).set_index("sample_id").loc["qc", "count"], 3)
         pd.testing.assert_frame_equal(frame, original)
@@ -169,9 +169,9 @@ class PatientReplicateFilteringTests(unittest.TestCase):
         patients = sample_table(result.samples).loc[sample_table(result.samples)["sample_type"].eq("Unknown")].set_index("sample_dilution")
         for dilution, extinctions in ((1, [0.5, 0.51]), (10, [1, 1.02])):
             with self.subTest(dilution=dilution):
-                expected = np.mean(FourPLModel().calculate_concentrations(np.array(extinctions), reference_parameters())) * dilution
+                expected = FourPLModel().calculate_concentrations(np.mean(extinctions), reference_parameters()) * dilution
                 self.assertEqual(patients.loc[dilution, "count"], 2)
-                self.assertAlmostEqual(patients.loc[dilution, "result_mean"], expected)
+                self.assertAlmostEqual(patients.loc[dilution, "result"], expected)
 
     def test_patient_filter_enforces_limits_and_rejects_unusable_values(self) -> None:
         for values, message in (
@@ -192,7 +192,7 @@ class PatientReplicateFilteringTests(unittest.TestCase):
         result = self.analyze(frame)
         patient = sample_table(result.samples).set_index("sample_id").loc["a"]
         self.assertEqual(patient["count"], 1)
-        self.assertAlmostEqual(patient["result_mean"], 2)
+        self.assertAlmostEqual(patient["result"], 2)
         self.assertEqual(patient["used_wells"], "A2")
 
     def test_patient_exclusions_are_listed_in_pdf_with_original_readings(self) -> None:
@@ -263,7 +263,7 @@ class ReplicateFilterScaleTests(unittest.TestCase):
                             inputs -= 0.2
                         np.testing.assert_allclose([well.replicate_mean for well in sample.measurements], inputs.mean())
                         corrected = np.array([0.3, 0.32, 0.4]) - (0.2 if has_blank else 0)
-                        self.assertAlmostEqual(sample.result.mean, np.mean(corrected[:2] if should_exclude else corrected))
+                        self.assertAlmostEqual(sample.result.value, np.mean(corrected[:2] if should_exclude else corrected))
 
 
 class ReplicateFilteringTests(unittest.TestCase):
@@ -290,7 +290,7 @@ class ReplicateFilteringTests(unittest.TestCase):
 
         self.assertAlmostEqual(well_table(result.samples).loc[1, "result"], 0.2 / 1.01)
         self.assertAlmostEqual(well_table(result.samples).loc[5, "result"], 1.5 / 1.01)
-        self.assertAlmostEqual(well_table(result.samples).loc[6, "result"], 1 / 0.430)
+        self.assertAlmostEqual(sample_table(result.samples).iloc[-1]["result"], 1 / 0.430)
         self.assertEqual(result.validation_status, ValidationStatus.PASSED)
         calibrator = sample_table(result.samples).loc[
             sample_table(result.samples)["sample_type"].eq("Control") & sample_table(result.samples)["sample_name"].eq("Kalibratie")
@@ -327,7 +327,7 @@ class ReplicateFilteringTests(unittest.TestCase):
         result = self.analyze(frame)
         self.assertFalse(well_table(result.samples).iloc[4]["included_in_analysis"])
         self.assertTrue(well_table(result.samples).iloc[6]["included_in_analysis"])
-        self.assertAlmostEqual(well_table(result.samples).iloc[6]["result"], 1 / 0.430)
+        self.assertAlmostEqual(sample_table(result.samples).iloc[-1]["result"], 1 / 0.430)
         self.assertEqual(len(sample_table(result.samples).loc[sample_table(result.samples)["sample_type"].eq("Unknown")]), 1)
 
     def test_values_at_fifteen_percent_are_retained(self) -> None:

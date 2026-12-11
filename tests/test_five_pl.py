@@ -5,7 +5,6 @@ from itertools import product
 import numpy as np
 import pandas as pd
 from fixtures import assay_metadata, samples_from_records
-from table_helpers import well_table
 
 from elisaflow.analysis.assay import AssayAnalyzer
 from elisaflow.calibration.curves import create_calibration_curve
@@ -205,8 +204,8 @@ class FivePLFittingTests(unittest.TestCase):
                 self.assertIsInstance(details.curve.parameters, FivePLParameters)
                 self.assertEqual(details.calibration_settings.fit_model, "5pl")
                 self.assertEqual(details.curve.was_fitted, fixed is None)
-                patient = well_table(result.samples)[well_table(result.samples)["sample_id"] == "patient"]
-                np.testing.assert_allclose(patient["result"], 3, rtol=1e-5)
+                patient = next(sample for sample in result.samples if sample.sample_id == "patient")
+                np.testing.assert_allclose(patient.result.value, 3, rtol=1e-5)
                 figure = plot_calibration(
                     result.samples, model, details.curve.parameters,
                     input_statistics=tuple(sample.curve_extinction for sample in select_samples(result.samples, SampleType.STANDARD)),

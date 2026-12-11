@@ -50,7 +50,10 @@ class CurveSelectionTests(unittest.TestCase):
                 patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
                 self.assertEqual(result.measurement_results[450].calculation_details.curve.concentration_range, (1, 100))
                 self.assertEqual(patient["selected_wavelength_nm"], 405)
-                self.assertAlmostEqual(patient["result_mean"], 120, places=4)
+                measurement = result.measurement_results[405]
+                sample = next(sample for sample in measurement.samples if sample.sample_id == "p1")
+                expected = measurement.calculation_details.curve.calculate_concentration(sample.curve_extinction.mean)
+                self.assertAlmostEqual(patient["result"], expected, places=4)
                 wells = well_table(result.samples).loc[well_table(result.samples)["sample_id"].eq("p1")]
                 self.assertEqual(wells["selected_wavelength_nm"].tolist(), [405, 405])
 
@@ -63,7 +66,7 @@ class CurveSelectionTests(unittest.TestCase):
         self.assertEqual(patient["selected_wavelength_nm"], 405)
         self.assertEqual(patient["result_status"], ResultStatus.ABOVE_RANGE.value)
         self.assertEqual(patient["result_limit"], 3000)
-        self.assertTrue(np.isnan(patient["result_mean"]))
+        self.assertTrue(np.isnan(patient["result"]))
         selected = next(sample for sample in result.samples if sample.sample_id == "p1")
         extinction = result.patient_extinction(selected)
         self.assertIsNotNone(extinction)
@@ -82,10 +85,10 @@ class CurveSelectionTests(unittest.TestCase):
                 self.assertEqual(patient["selected_wavelength_nm"], 405)
                 self.assertEqual(patient["result_status"], expected_status.value)
                 if expected_status == ResultStatus.IN_RANGE:
-                    self.assertAlmostEqual(patient["result_mean"], 2, places=5)
+                    self.assertAlmostEqual(patient["result"], 2, places=5)
                 else:
                     self.assertEqual(patient["result_limit"], 1)
-                    self.assertTrue(np.isnan(patient["result_mean"]))
+                    self.assertTrue(np.isnan(patient["result"]))
 
     def test_unusable_fallback_does_not_block_a_usable_preferred_curve(self):
         data = dual_data()
@@ -95,7 +98,7 @@ class CurveSelectionTests(unittest.TestCase):
         self.assertIsNotNone(result.measurement_results[405].calculation_details.calibration_error)
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
         self.assertEqual(patient["selected_wavelength_nm"], 450)
-        self.assertAlmostEqual(patient["result_mean"], 20, places=5)
+        self.assertAlmostEqual(patient["result"], 20, places=5)
         self.assertEqual(result.validation_status, ValidationStatus.PASSED)
 
     def test_both_failed_curves_keep_patients_unavailable_with_diagnostics(self):
@@ -105,7 +108,7 @@ class CurveSelectionTests(unittest.TestCase):
                 data = saturate(data, wavelength, identity, all_replicates=True)
         result = AssayAnalyzer(data, dual_settings()).analyze()
         patients = sample_table(result.samples).loc[sample_table(result.samples)["sample_type"].eq("Unknown")]
-        self.assertTrue(patients["result_mean"].isna().all())
+        self.assertTrue(patients["result"].isna().all())
         self.assertTrue(patients["selected_wavelength_nm"].isna().all())
         self.assertTrue(patients["result_status"].eq(ResultStatus.UNAVAILABLE.value).all())
         self.assertTrue(all(measurement.calculation_details.calibration_error for measurement in result.measurement_results.values()))
@@ -121,7 +124,7 @@ class CurveSelectionTests(unittest.TestCase):
         self.assertTrue(samples.loc[samples["sample_type"].eq("Blank"), "selected_wavelength_nm"].isna().all())
         patients = samples.set_index("sample_id").loc[["p1", "p2"]]
         self.assertTrue(patients["selection_reason"].eq("preferred").all())
-        np.testing.assert_allclose(patients["result_mean"], [20, 2], rtol=1e-6)
+        np.testing.assert_allclose(patients["result"], [20, 2], rtol=1e-6)
         self.assertTrue(any(check.wavelength_nm == 450 and check.status == ValidationStatus.FAILED for check in result.validation_results))
         self.assertEqual(result.validation_status, ValidationStatus.FAILED)
 
@@ -137,7 +140,7 @@ class CurveSelectionTests(unittest.TestCase):
         self.assertEqual(patient["selected_wavelength_nm"], 405)
         self.assertEqual(patient["selection_reason"], "preferred_out_of_range")
         self.assertEqual(patient["result_status"], ResultStatus.IN_RANGE.value)
-        self.assertAlmostEqual(patient["result_mean"], 150, places=4)
+        self.assertAlmostEqual(patient["result"], 150, places=4)
         self.assertEqual(result.validation_status, ValidationStatus.FAILED)
 
     def test_shared_control_failure_still_fails_the_run(self):
@@ -154,7 +157,7 @@ class CurveSelectionTests(unittest.TestCase):
         result = AssayAnalyzer(dual_data(), AssaySettings.from_dict("test.skax", config)).analyze()
         patients = sample_table(result.samples).loc[sample_table(result.samples)["sample_type"].eq("Unknown")]
         self.assertTrue(patients["selected_wavelength_nm"].eq(450).all())
-        np.testing.assert_allclose(patients.set_index("sample_id").loc[["p1", "p2"], "result_mean"], [20, 2], rtol=1e-6)
+        np.testing.assert_allclose(patients.set_index("sample_id").loc[["p1", "p2"], "result"], [20, 2], rtol=1e-6)
         self.assertEqual(result.validation_status, ValidationStatus.FAILED)
 
     def test_conflicting_upper_and_lower_bounds_remain_unavailable(self):
@@ -168,7 +171,7 @@ class CurveSelectionTests(unittest.TestCase):
         result = AssayAnalyzer(data, range_settings()).analyze()
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
         self.assertEqual(patient["result_status"], ResultStatus.UNAVAILABLE.value)
-        self.assertTrue(np.isnan(patient["result_mean"]))
+        self.assertTrue(np.isnan(patient["result"]))
         self.assertTrue(np.isnan(patient["result_limit"]))
 
     def test_low_preferred_readings_are_not_dropped_when_the_fallback_can_quantify_them(self):
@@ -181,7 +184,7 @@ class CurveSelectionTests(unittest.TestCase):
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
         self.assertEqual(patient["selected_wavelength_nm"], 405)
         self.assertEqual(patient["count"], 2)
-        self.assertAlmostEqual(patient["result_mean"], 20, places=5)
+        self.assertAlmostEqual(patient["result"], 20, places=5)
 
 
 class SingleCurveRangeTests(unittest.TestCase):
@@ -198,9 +201,9 @@ class SingleCurveRangeTests(unittest.TestCase):
         result = AssayAnalyzer(data, AssaySettings.from_dict("test.skax", config)).analyze()
         patient = next(sample for sample in result.samples if sample.sample_id == "p1")
         self.assertEqual(result.calculation_details.curve.concentration_range, (1, 100))
-        self.assertEqual(patient.result_status, ResultStatus.ABOVE_RANGE)
-        self.assertEqual(patient.result_limit, 1000)
-        self.assertTrue(np.isnan(patient.result.mean))
+        self.assertEqual(patient.result.status, ResultStatus.ABOVE_RANGE)
+        self.assertEqual(patient.result.limit, 1000)
+        self.assertTrue(np.isnan(patient.result.value))
 
 
 class IA2CurveSelectionTests(unittest.TestCase):
@@ -226,7 +229,7 @@ class IA2CurveSelectionTests(unittest.TestCase):
                 result = AssayAnalyzer(AssayData(samples_from_records(pd.concat(frames, ignore_index=True).to_dict('records')), assay_metadata(name=settings.protocol_name)), settings).analyze()
                 patients = sample_table(result.samples).loc[sample_table(result.samples)["sample_type"].eq("Unknown")]
                 self.assertTrue(patients["selected_wavelength_nm"].eq(405).all())
-                np.testing.assert_allclose(patients["result_mean"], 600, rtol=1e-6)
+                np.testing.assert_allclose(patients["result"], 600, rtol=1e-6)
                 self.assertEqual(result.measurement_results[405].calculation_details.curve.concentration_range, (7.5, 4000))
                 if cutoff == 4000:
                     self.assertEqual(result.validation_status, ValidationStatus.PASSED)
@@ -248,26 +251,27 @@ class ConcentrationCutoffTests(unittest.TestCase):
                 patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
                 self.assertEqual(patient["selected_wavelength_nm"], expected)
                 self.assertEqual(patient["selection_reason"], "concentration_cutoff" if expected == 405 else "preferred")
-                self.assertAlmostEqual(patient["result_mean"], concentration, places=4)
+                self.assertAlmostEqual(patient["result"], concentration, places=4)
 
-    def test_a_duplicate_above_cutoff_switches_the_whole_sample(self):
+    def test_patient_cutoff_uses_mean_input_even_if_one_duplicate_exceeds_it(self):
         result = AssayAnalyzer(patient_readings(dual_data(), [90, 110]), self.settings()).analyze()
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
-        self.assertEqual(patient["selected_wavelength_nm"], 405)
+        self.assertEqual(patient["selected_wavelength_nm"], 450)
         self.assertEqual(patient["count"], 2)
-        self.assertAlmostEqual(patient["result_mean"], 100, places=4)
+        self.assertLess(patient["result"], 100)
+        self.assertGreater(patient["extinction_cv_percent"], 0)
 
     def test_cutoff_is_evaluated_before_dilution_correction(self):
         result = AssayAnalyzer(patient_readings(dual_data(), 20, dilution=10), self.settings()).analyze()
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
         self.assertEqual(patient["selected_wavelength_nm"], 450)
-        self.assertAlmostEqual(patient["result_mean"], 200, places=4)
+        self.assertAlmostEqual(patient["result"], 200, places=4)
 
     def test_preferred_405_can_switch_to_450_at_cutoff(self):
         result = AssayAnalyzer(patient_readings(dual_data(), 150), self.settings(preferred=405)).analyze()
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
         self.assertEqual(patient["selected_wavelength_nm"], 450)
-        self.assertAlmostEqual(patient["result_mean"], 150, places=4)
+        self.assertAlmostEqual(patient["result"], 150, places=4)
 
     def test_unavailable_selected_channel_does_not_return_preferred_above_cutoff(self):
         data = saturate(patient_readings(dual_data(), 150), 405, "p1", all_replicates=True)
@@ -277,14 +281,14 @@ class ConcentrationCutoffTests(unittest.TestCase):
         )) for sample in data.samples))
         result = AssayAnalyzer(data, self.settings()).analyze()
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
-        self.assertTrue(np.isnan(patient["result_mean"]))
+        self.assertTrue(np.isnan(patient["result"]))
         self.assertEqual(patient["result_status"], ResultStatus.UNAVAILABLE.value)
 
     def test_saturated_selected_channel_preserves_its_bound_above_cutoff(self):
         data = saturate(patient_readings(dual_data(), 150), 405, "p1", all_replicates=True)
         result = AssayAnalyzer(data, self.settings()).analyze()
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
-        self.assertTrue(np.isnan(patient["result_mean"]))
+        self.assertTrue(np.isnan(patient["result"]))
         self.assertEqual(patient["result_status"], ResultStatus.ABOVE_RANGE.value)
         self.assertEqual(patient["result_limit"], 300)
         self.assertEqual(patient["selected_wavelength_nm"], 405)

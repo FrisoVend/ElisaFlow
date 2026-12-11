@@ -20,7 +20,7 @@ class AssayValidator:
         for criterion in self.scope.criteria:
             limits = criterion.limits
             summary = summarize_quality_control(samples, criterion, blank_value=blank_value)
-            qualification = summary.result_qualification
+            qualification = summary.outcome
             value, status, message = self._check_limits(summary, limits)
             results.append(
                 ValidationResult(
@@ -49,7 +49,7 @@ class AssayValidator:
         if limits.minimum is None and limits.maximum is None:
             return None, ValidationStatus.NOT_EVALUATED, "Geen validatiegrenzen ingesteld."
         if summary.mean is None:
-            qualification = summary.result_qualification
+            qualification = summary.outcome
             result_status = qualification.status if qualification is not None else None
             result_limit = qualification.limit if qualification is not None else None
             if result_limit is not None:

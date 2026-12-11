@@ -103,7 +103,7 @@ class SavedExperimentTests(unittest.TestCase):
         self.assertEqual(settings, self.settings)
         result = AssayAnalyzer(data, settings).analyze()
         patient = next(sample for sample in result.samples if sample.name == "Patient")
-        self.assertAlmostEqual(patient.result.mean, 2)
+        self.assertAlmostEqual(patient.result.value, 2)
         self.assertEqual(result.validation_status.value, "passed")
         self.assertEqual(report, output)
         self.assertTrue(report.read_bytes().startswith(b"%PDF-"))

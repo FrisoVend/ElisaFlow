@@ -28,7 +28,7 @@ from elisaflow.configuration.assay_settings import (
     SampleSettings,
 )
 from elisaflow.formulas.expressions import Formula
-from elisaflow.models import AssayData, CalculationMethod, Sample, SampleType, ValidationStatus, WellMeasurement
+from elisaflow.models import AssayData, CalculationMethod, ResponseScale, Sample, SampleType, ValidationMetric, ValidationStatus, WellMeasurement
 from elisaflow.readers.skax_reader import SkaxReader
 from elisaflow.reporting.calibration import calibration_section, calibration_table
 from elisaflow.reporting.patients import patient_pages
@@ -94,7 +94,7 @@ class PdfReportTests(unittest.TestCase):
                     for line in block.get("lines", []) for span in line["spans"]
                 ]
         cv_spans = [span for span in spans if span["text"].strip() == "113.1"]
-        self.assertEqual(len(cv_spans), 2)
+        self.assertEqual(len(cv_spans), 1)
         self.assertTrue(all(span["color"] == 0xB22222 for span in cv_spans))
 
     def test_report_displays_dutch_measurement_time_without_a_timezone_label(self):
@@ -281,31 +281,21 @@ class PdfReportTests(unittest.TestCase):
                     expected_status = ValidationStatus.NOT_EVALUATED if 450 in failed else ValidationStatus.PASSED
                     self.assertEqual(result.validation_status, expected_status)
 
-    def test_qc_value_cv_uses_stored_results_and_respects_result_cv_setting(self):
+    def test_result_criteria_have_no_cv_column(self):
         base = self.make_result(CalculationMethod.FORMULA)
         settings = with_validation(base.settings, controls={"Positive": {"result": {"min": 1, "max": 2}}})
         result = AssayAnalyzer(AssayData(samples_from_records(well_table(base.samples).to_dict('records')), base.metadata), settings).analyze()
-        for visible in (True, False):
-            settings = replace(result.settings, report=replace(result.settings.report, show_result_cv=visible))
-            writer = PdfReportWriter(replace(result, settings=settings), analyst="operator")
-            with (
-                TemporaryDirectory() as directory,
-                patch("elisaflow.quality_control.summary.summarize_quality_control", side_effect=AssertionError("QC recalculated during report generation")),
-            ):
-                writer._initialize_report(Path(directory) / "report.pdf")
-                table = quality_control_table(writer)
-                headers = [cell.getPlainText() for cell in table._cellvalues[0]]
-                index = headers.index("Waarde")
-                row = self.quality_control_row(writer, "Positive")
-                if visible:
-                    self.assertEqual(table.repeatRows, 2)
-                    subheaders = [cell.getPlainText() for cell in table._cellvalues[1]]
-                    self.assertEqual(subheaders[index], "Gem.")
-                    self.assertEqual(subheaders[index + 1], "CV%")
-                    self.assertEqual(row[index + 1].getPlainText(), f"{result.validation_results[0].cv_percent:.1f}")
-                else:
-                    self.assertEqual(table.repeatRows, 1)
-                    self.assertEqual(headers[index + 1], "Eenheid")
+        writer = PdfReportWriter(result, analyst="operator")
+        with (
+            TemporaryDirectory() as directory,
+            patch("elisaflow.quality_control.summary.summarize_quality_control", side_effect=AssertionError("QC recalculated during report generation")),
+        ):
+            writer._initialize_report(Path(directory) / "report.pdf")
+            table = quality_control_table(writer)
+            headers = [cell.getPlainText() for cell in table._cellvalues[0]]
+            index = headers.index("Waarde")
+            self.assertEqual(table.repeatRows, 1)
+            self.assertEqual(headers[index + 1], "Eenheid")
 
     def test_each_calibration_plot_uses_its_measurements_model(self):
         data, settings = mixed_calibration()
@@ -384,7 +374,7 @@ class PdfReportTests(unittest.TestCase):
             }
         )
         result = AssayAnalyzer(AssayData(samples_from_records(frame.to_dict('records')), assay_metadata(name='AP50.skax')), settings).analyze()
-        self.assertTrue(np.isfinite(sample_table(result.samples).iloc[-1]["result_cv_percent"]))
+        self.assertNotIn("result_cv_percent", sample_table(result.samples).columns)
         with TemporaryDirectory() as directory:
             path = PdfReportWriter(result, analyst="operator").write(Path(directory) / "AP50.pdf")
             with pymupdf.open(path) as document:
@@ -735,12 +725,12 @@ class PdfReportTests(unittest.TestCase):
             precise_path = precise_writer.write(Path(directory) / "precise.pdf")
             default_path = default_writer.write(Path(directory) / "default.pdf")
             positive = self.quality_control_row(precise_writer, "Positive")
-            self.assertEqual(positive[5].getPlainText(), "20")
+            self.assertEqual(positive[5].getPlainText(), "")
             self.assertEqual(positive[2].getPlainText(), "1.3000 ≤ Ratio ≤ 1.5000")
-            self.assertEqual(positive[-4].getPlainText(), "1.4000")
+            self.assertEqual(positive[4].getPlainText(), "1.4000")
             default_positive = self.quality_control_row(default_writer, "Positive")
-            self.assertEqual(default_positive[5].getPlainText(), "20.2")
-            self.assertEqual(default_positive[-4].getPlainText(), "1.4")
+            self.assertEqual(default_positive[5].getPlainText(), "")
+            self.assertEqual(default_positive[4].getPlainText(), "1.4")
             for path, expected in (
                 (precise_path, ("Berekening: Ratio (Monster / Cutoff)", "0.88", "1.6900")),
                 (default_path, ("Berekening: Ratio (Monster / Cutoff)", "0.875", "1.7")),
@@ -763,10 +753,14 @@ class PdfReportTests(unittest.TestCase):
                 samples.loc[samples["sample_name"].eq("Positive"), "extinction_cv_percent"] = cv
                 # Keep finite CVs so both tables retain their CV columns.
                 samples.loc[samples["sample_name"].eq("Extra"), "extinction_cv_percent"] = 1
-                samples.loc[samples["sample_type"].eq("Unknown"), "extinction_cv_percent"] = 1
-                samples.loc[samples["sample_name"].eq("Patient 001"), "result_cv_percent"] = cv
+                for metric in ("extinction", "curve_extinction"):
+                    samples.loc[samples["sample_type"].eq("Unknown"), f"{metric}_cv_percent"] = 1
+                    samples.loc[samples["sample_name"].eq("Patient 001"), f"{metric}_cv_percent"] = cv
                 checks = tuple(
-                    replace(check, cv_percent=cv if np.isfinite(cv) else None) if check.sample_name == "Positive" else check
+                    replace(
+                        check, metric=ValidationMetric.EXTINCTION, response_scale=ResponseScale.BLANK_CORRECTED,
+                        cv_percent=cv if np.isfinite(cv) else None,
+                    ) if check.sample_name == "Positive" else check
                     for check in control_result.validation_results
                 )
                 checks += (replace(next(check for check in checks if check.sample_name == "Positive"), sample_name="Extra", cv_percent=1),)
@@ -781,15 +775,15 @@ class PdfReportTests(unittest.TestCase):
                 self.assertIsNotNone(result.patient_extinction(patient))
                 if cv == report.cv_warning_percent:
                     # Set equality using the CV of the concrete replicate readings.
-                    threshold = max(cv, patient.result.cv_percent)
+                    threshold = max(cv, result.patient_extinction(patient).statistics.cv_percent)
                     result = replace(result, settings=replace(result.settings, report=replace(report, cv_warning_percent=threshold)))
                 writer = PdfReportWriter(result, analyst="operator")
                 writer._initialize_report(Path(directory) / "report.pdf")
                 qc_cv = self.quality_control_row(writer, "Positive")[5]
-                patient_cv = self.patient_table(writer)._cellvalues[2][-1]
-                expected_text = "" if np.isnan(cv) else "8"
+                patient_cv = self.patient_table(writer)._cellvalues[2][-3]
                 expected_color = colors.firebrick if cv > 7.5 else writer._INK
-                for cell in (qc_cv, patient_cv):
+                for cell, measured_cv in ((qc_cv, cv), (patient_cv, result.patient_extinction(patient).statistics.cv_percent)):
+                    expected_text = "" if np.isnan(measured_cv) else f"{measured_cv:.0f}"
                     self.assertEqual(cell.getPlainText(), expected_text)
                     self.assertEqual(cell.style.textColor, expected_color)
 
@@ -860,23 +854,19 @@ class PdfReportTests(unittest.TestCase):
             "parameters": {"A": 1.395, "B": -1.2, "C": 30, "D": 0.020},
         }
         result = AssayAnalyzer(data, AssaySettings.from_dict("test.skax", config)).analyze()
-        for visible in (True, False):
-            with self.subTest(result_cv=visible), TemporaryDirectory() as directory:
-                settings = replace(result.settings, report=replace(result.settings.report, show_result_cv=visible))
-                output = PdfReportWriter(replace(result, settings=settings), analyst="operator").write(Path(directory) / "report.pdf")
-                with pymupdf.open(output) as document:
-                    text = "\n".join(page.get_text() for page in document).replace("∆", "Δ")
-                patient_text = text.split("Patiëntresultaten", 1)[1]
-                self.assertEqual(patient_text.count("P405"), 1)
-                self.assertEqual(patient_text.count("P450"), 1)
-                row_405, _, row_450 = patient_text.partition("P405")[2].partition("P450")
-                for row, expected in (
-                    (row_405, ["E2,F2", "405", "2.5", "ΔExt", "0.543", "0.0", "50.0"]),
-                    (row_450, ["G2,H2", "450", "1", "Ext", "0.245", "0.0", "2.0"]),
-                ):
-                    if visible:
-                        expected.append("0.0")
-                    self.assertEqual("".join(row.split()), "".join(expected))
+        with TemporaryDirectory() as directory:
+            output = PdfReportWriter(result, analyst="operator").write(Path(directory) / "report.pdf")
+            with pymupdf.open(output) as document:
+                text = "\n".join(page.get_text() for page in document).replace("∆", "Δ")
+            patient_text = text.split("Patiëntresultaten", 1)[1]
+            self.assertEqual(patient_text.count("P405"), 1)
+            self.assertEqual(patient_text.count("P450"), 1)
+            row_405, _, row_450 = patient_text.partition("P405")[2].partition("P450")
+            for row, expected in (
+                (row_405, ["E2,F2", "405", "2.5", "ΔExt", "0.543", "0.0", "50.0"]),
+                (row_450, ["G2,H2", "450", "1", "Ext", "0.245", "0.0", "2.0"]),
+            ):
+                self.assertEqual("".join(row.split()), "".join(expected))
 
     def test_report_displays_bounds_for_controls_and_diluted_patients(self) -> None:
         base = self.make_result(CalculationMethod.CALIBRATION)
@@ -994,7 +984,7 @@ class PdfReportTests(unittest.TestCase):
                 path = writer.write(Path(directory) / "report.pdf")
                 rows = quality_control_table(writer)._cellvalues
                 row = next(row for row in rows if row[0].getPlainText() == "Positive")
-                self.assertEqual(row[-4].getPlainText(), "1.4")
+                self.assertEqual(row[4].getPlainText(), "1.4")
                 self.assertIn("Controle-index (Positive / Cutoff)", row[2].getPlainText())
                 self.assertNotIn("Score", row[2].getPlainText())
                 self.assertEqual(row[-2].getPlainText(), unit or "")
@@ -1308,9 +1298,9 @@ class PdfReportTests(unittest.TestCase):
                 self.assertNotIn("Disabled", patient_text)
                 self.assertNotIn("Both", patient_text)
         samples = sample_table(result.samples).set_index("sample_id")
-        self.assertAlmostEqual(samples.loc["paired", "result_mean"], 2)
-        self.assertAlmostEqual(samples.loc["healthy", "result_mean"], 6)
-        self.assertTrue(np.isnan(samples.loc["saturated", "result_mean"]))
+        self.assertAlmostEqual(samples.loc["paired", "result"], 2)
+        self.assertAlmostEqual(samples.loc["healthy", "result"], 6)
+        self.assertTrue(np.isnan(samples.loc["saturated", "result"]))
 
     def test_multiple_criteria_keep_their_values_and_statuses_in_separate_rows(self) -> None:
         for analysis_type, minimum, expected in (
@@ -1342,7 +1332,7 @@ class PdfReportTests(unittest.TestCase):
                 self.assertIn("Ratio" if analysis_type == CalculationMethod.FORMULA else "Conc", outcome_row[2].getPlainText())
                 self.assertEqual(outcome_row[-4].getPlainText(), expected)
                 self.assertEqual(extinction_row[-3].getPlainText(), f"{positive['extinction_cv_percent']:.1f}")
-                self.assertEqual(outcome_row[-3].getPlainText(), f"{positive['result_cv_percent']:.1f}")
+                self.assertEqual(outcome_row[-3].getPlainText(), "")
                 self.assertEqual(outcome_row[-1].getPlainText(), "Afgekeurd")
                 self.assertIn(("SPAN", (0, index), (0, index + 1)), table._spanCmds)
                 with pymupdf.open(path) as document:
@@ -1417,7 +1407,8 @@ class PdfReportTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             writer = PdfReportWriter(result, analyst="operator")
             writer._initialize_report(Path(directory) / "report.pdf")
-            rows = quality_control_table(writer)._cellvalues[2:]
+            table = quality_control_table(writer)
+            rows = table._cellvalues[table.repeatRows:]
             self.assertEqual(
                 [row[0].getPlainText() for row in rows],
                 [
@@ -1636,7 +1627,7 @@ class PdfReportTests(unittest.TestCase):
             self.assertEqual(cells[1][0], "0.000")
             self.assertEqual(cells[1][-1], "-")
             low = standards[1]
-            self.assertTrue(np.isnan(low.result.mean))
+            self.assertTrue(np.isnan(low.result.value))
             self.assertEqual(cells[2][2], f"{low.back_calculated_concentration.mean:.3f}")
             self.assertEqual(cells[2][3], f"{low.recovery_percent:.{result.settings.report.percentage_decimals}f}")
 
@@ -1753,7 +1744,7 @@ class PdfReportTests(unittest.TestCase):
         patients = pd.concat([patient] * 88, ignore_index=True)
         expected = [f"P{index:03d}" for index in range(len(patients))]
         patients["sample_name"] = expected
-        patients[["extinction_cv_percent", "result_cv_percent"]] = np.nan
+        patients["extinction_cv_percent"] = np.nan
         result = replace(result, selected=replace(result.selected, samples=samples_with_statistics(
             pd.concat([others, patients], ignore_index=True).to_dict("records"), source_samples=result.samples,
         )))

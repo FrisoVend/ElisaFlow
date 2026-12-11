@@ -117,7 +117,7 @@ class SaturationConversionTests(unittest.TestCase):
         result = AssayAnalyzer(data, conversion_settings()).analyze()
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
         self.assertEqual(patient["selected_wavelength_nm"], 450)
-        self.assertAlmostEqual(patient["result_mean"], 20, places=5)
+        self.assertAlmostEqual(patient["result"], 20, places=5)
         self.assertEqual(patient["count"], 2)
 
     def test_reconstruction_does_not_override_the_concentration_cutoff(self):
@@ -126,14 +126,14 @@ class SaturationConversionTests(unittest.TestCase):
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
         self.assertEqual(patient["selected_wavelength_nm"], 405)
         self.assertEqual(patient["selection_reason"], "concentration_cutoff")
-        self.assertAlmostEqual(patient["result_mean"], 20, places=5)
+        self.assertAlmostEqual(patient["result"], 20, places=5)
 
     def test_reverse_conversion_is_selectable(self):
         data = saturate(dual_data(), 405, "p1", all_replicates=True)
         result = AssayAnalyzer(data, conversion_settings(405, preferred_wavelength_nm=405)).analyze()
         patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
         self.assertEqual(patient["selected_wavelength_nm"], 405)
-        self.assertAlmostEqual(patient["result_mean"], 20, places=5)
+        self.assertAlmostEqual(patient["result"], 20, places=5)
 
     def test_invalid_source_and_disabled_target_are_never_reconstructed(self):
         for flag in ("saturated", "disabled", "missing", "infinite", "target_disabled"):
@@ -171,7 +171,7 @@ class SaturationConversionTests(unittest.TestCase):
                 patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
                 expected_status = ResultStatus.UNAVAILABLE if reference else ResultStatus.ABOVE_RANGE
                 self.assertEqual(patient["result_status"], expected_status.value)
-                self.assertTrue(np.isnan(patient["result_mean"]))
+                self.assertTrue(np.isnan(patient["result"]))
                 for measurement in result.measurement_results.values():
                     self.assertTrue(all(well.converted_extinction is None for sample in measurement.samples for well in sample.measurements))
 
@@ -209,7 +209,7 @@ class SaturationConversionTests(unittest.TestCase):
                             self.assertTrue(well.included)
                 patient = sample_table(result.samples).set_index("sample_id").loc["p1"]
                 self.assertEqual(patient["selected_wavelength_nm"], target)
-                self.assertAlmostEqual(patient["result_mean"], 20, places=5)
+                self.assertAlmostEqual(patient["result"], 20, places=5)
                 self.assertEqual(patient["count"], 2)
                 pd.testing.assert_frame_equal(well_table(data.samples), original_table)
 

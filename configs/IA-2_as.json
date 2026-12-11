@@ -24,8 +24,7 @@
             "calibration_decimals": 1,
             "percentage_decimals": 1,
             "cv_warning_percent": 20.0,
-            "recovery_warning_percent": 20.0,
-            "show_result_cv": true
+            "recovery_warning_percent": 20.0
         },
         "validation": {
             "result": {
